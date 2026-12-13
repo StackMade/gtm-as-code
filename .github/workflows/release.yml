@@ -75,7 +75,7 @@ jobs:
 
       # Trusted publishing needs npm >= 11.5.1. Pinned exactly: this job holds id-token: write,
       # so whatever npm release lands here runs with publish rights.
-      - run: npm install -g npm@12.2.0
+      - run: npm install -g npm@12.2.3
 
       - run: npm ci
       - run: npm run lint

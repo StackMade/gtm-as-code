@@ -24,7 +24,7 @@ jobs:
           cache: npm
       # Same npm as the release job. Node 22 bundles npm 10, which rejects a lockfile written by
       # npm 11+ when typescript-estree's optional @typescript/native peer is unmet.
-      - run: npm install -g npm@12.2.0
+      - run: npm install -g npm@12.2.3
       - run: npm ci
       - run: npm run build
       - run: npm run lint
