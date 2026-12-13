@@ -56,6 +56,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: select-mode
     if: needs.select-mode.outputs.mode == 'publish'
+    outputs:
+      published: ${{ steps.changesets.outputs.published }}
+      published-packages: ${{ steps.changesets.outputs.published-packages }}
     permissions:
       # Lets the runner push the v* tag and create the GitHub release.
       contents: write
@@ -90,12 +93,20 @@ jobs:
           script: npm run release
           create-github-releases: true
 
+  # A job of its own, so a rejected token leaves the publish job green and "Re-run failed jobs"
+  # sends the dispatch again. Re-running publish would not: the version is on npm by then, so
+  # `published` comes back false.
+  notify-action:
+    runs-on: ubuntu-latest
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    permissions: {}
+    steps:
       - name: Notify companion action
-        if: steps.changesets.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ secrets.ACTION_REPO_DISPATCH_TOKEN }}
+          VERSION: ${{ fromJSON(needs.publish.outputs.published-packages)[0].version }}
         run: |
-          version=$(node -p "require('./package.json').version")
           gh api repos/StackMade/gtm-as-code-action/dispatches \
             -f event_type=cli-released \
-            -f "client_payload[version]=$version"
+            -f "client_payload[version]=$VERSION"
