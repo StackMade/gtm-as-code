@@ -1,0 +1,26 @@
+name: Notify companion action
+
+# Sends the dispatch release.yml sends after a publish, by hand: to check a new
+# ACTION_REPO_DISPATCH_TOKEN, or to announce a version whose own run can no longer be re-run.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version already on npm, without the leading v
+        required: true
+
+permissions: {}
+
+jobs:
+  notify-action:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.ACTION_REPO_DISPATCH_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          # The companion repo pins whatever it is sent, so refuse a version npm does not have.
+          npm view "@stackmade/gtm-as-code@$VERSION" version | grep -Fx -- "$VERSION"
+          gh api repos/StackMade/gtm-as-code-action/dispatches \
+            -f event_type=cli-released \
+            -f "client_payload[version]=$VERSION"
