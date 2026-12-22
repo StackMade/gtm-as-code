@@ -15,9 +15,8 @@ GA4 resources in a YAML file, review the diff with `plan`, and apply it, Terrafo
 ## Status
 
 Pre-1.0 and published on npm. Every command in the [CLI reference](#cli-reference) works, and the
-GTM and GA4 payloads were verified against a real container and property. Trigger `filter`
-conditions are the exception: they were checked against the API's discovery document, not a live
-container. Breaking changes can land in any 0.x release, so read [CHANGELOG.md](./CHANGELOG.md)
+GTM and GA4 payloads were verified against a real container and property, trigger `filter`
+conditions included. Breaking changes can land in any 0.x release, so read [CHANGELOG.md](./CHANGELOG.md)
 before upgrading. See [ROADMAP.md](./ROADMAP.md) and the
 [Roadmap section below](#roadmap--not-yet-implemented) for what isn't built yet. Check there before
 assuming a feature exists.
@@ -882,6 +881,35 @@ formatted so a caller can post it as a PR comment as-is:
 Exit codes: `0` when the plan has no changes, `2` when it does, `1` on error, the same three-way
 convention as `terraform plan -detailed-exitcode`. `apply` and `rollback` use the plain `0`/`1`
 convention instead: once they've run, there's no "pending" state left to signal.
+
+## Stability
+
+What you can build on, and what may change. The package is still `0.x`. Until 1.0, a breaking
+change to anything listed as stable is released as a minor version with the break named in its
+changelog entry. From 1.0 it needs a major version.
+
+Stable:
+
+- The config format, as `version: 1` and the published JSON Schema define it. New optional keys
+  can be added. A change that makes a working config fail or mean something else bumps `version`
+  (see [Schema](#schema)) instead of changing version 1.
+- `plan --format json`, and the exit codes of `plan` ([Output contract](#output-contract)),
+  `drift` and `verify` ([CLI reference](#cli-reference)). JSON fields can be added, never removed
+  or renamed.
+- Command names and flags. A flag can be added. One is removed only after a release that warns
+  about it.
+- The ownership stamps: the `managed-by: stackmade/gtm-as-code` and `resource-id:` lines in a GTM
+  object's `notes` (`description` for a GTM environment), and `.analytics/state.json` at state
+  version 1. Changing either would make this tool lose track of objects it created, so neither
+  changes without a migration that rewrites the old form.
+
+Not stable:
+
+- The text output of every command, and the wording of `--format markdown`. Read them, don't parse
+  them.
+- Anything under `dist/`. The package exposes the `gtm-code` binary only. It has no programmatic
+  entry point, and importing its modules is unsupported.
+- Error messages.
 
 ## CI/CD
 

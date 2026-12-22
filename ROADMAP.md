@@ -453,13 +453,17 @@ guards.
 
 Stability, not features.
 
-- Config schema versioning and `gtm-code migrate` between versions.
+- Config schema versioning and `gtm-code migrate` between versions. The policy is set: `version`
+  goes up only on a breaking format change, and an older CLI now asks for an upgrade when it meets
+  a newer file. `migrate` is written together with version 2, since until then there is nothing to
+  migrate.
 - Rename support: done. A `moved:` entry says "this id used to be called that", so a rename is an
   update rather than a destroy-and-create.
 - In the companion `gtm-as-code-action` repository, a GitHub Marketplace listing and a
   `workflow_call` reusable workflow wrapping the action for callers who want the job-level form.
-- Documented API stability guarantees for the config schema and, if one is exposed by then, the
-  programmatic entry point.
+- Documented API stability guarantees: done, see README's Stability section. There is no
+  programmatic entry point, so the guarantees cover the config, `plan`'s JSON and exit codes,
+  commands and flags, and the ownership stamps.
 
 ## After 1.0
 
