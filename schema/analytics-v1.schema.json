@@ -149,7 +149,22 @@
               "Old History State",
               "New History URL",
               "Old History URL",
-              "Page Hash"
+              "Page Hash",
+              "Scroll Depth Threshold",
+              "Scroll Depth Units",
+              "Scroll Direction",
+              "Percent Visible",
+              "On-Screen Duration",
+              "First Time Visible",
+              "Last Time Visible",
+              "Video Provider",
+              "Video URL",
+              "Video Title",
+              "Video Duration",
+              "Video Percent",
+              "Video Visible",
+              "Video Status",
+              "Video Current Time"
             ]
           }
         },

@@ -493,9 +493,11 @@ far as the API.
 `gtm.builtInVariables` is enable-only: `plan`/`drift` report a name listed but not yet enabled
 remotely, `apply` enables it. Names not in the config are left alone — enabling one by hand in the
 GTM UI is never reported as drift, and `apply` never disables one. A name listed twice counts once.
-Only the click/page/form/error/history/debug set is supported today (see
-`src/providers/google/gtm/builtin-variables.ts` for the exact list); scroll depth, element
-visibility, video, and AMP variables aren't yet.
+The names are the ones the GTM UI shows, from the page, click, form, error, history, debug, scroll
+depth, element visibility and video groups (see `src/providers/google/gtm/builtin-variables.ts`
+for the exact list). Element visibility uses its UI names: `Percent Visible`, `On-Screen
+Duration`, `First Time Visible`, `Last Time Visible`. AMP variables are not supported, because a
+web container rejects them.
 
 A tag's `trigger`/`exceptTrigger` can reference GTM's built-in triggers by name (`"All Pages"`,
 `"Initialization - All Pages"`) without declaring them under `gtm.triggers`. These trigger objects
@@ -927,7 +929,7 @@ GA4 ownership tracking works in CI as long as `.analytics/state.json` is committ
 Not available yet. These are known gaps, so please don't file a bug for them:
 
 - `gtm-code migrate`, and rename support (a rename is currently a delete and a create)
-- Scroll depth, element visibility, video and AMP built-in variables
+- AMP built-in variables (a web container rejects them)
 - The `urlMatches` trigger filter operator
 - GTM custom templates; conversion linker and community-gallery template tags (their payloads need
   fields, like Floodlight ids or a gallery template's own parameter schema, this tool can't

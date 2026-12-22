@@ -1,6 +1,6 @@
-// GTM UI display name -> Tag Manager API v2 `built_in_variables` enum type.
-// Only the click/page/form/error/history/debug set (task_027 scope) — scroll depth, element
-// visibility, video, and AMP variables are deferred, unverified against a real container.
+// GTM UI display name -> Tag Manager API v2 `built_in_variables` enum type. Every pair was observed
+// coming back from a real web container. AMP variables are left out: a web container rejects them
+// ("Built-in variable type is not supported in the container", 2026-12-22).
 export const BUILT_IN_VARIABLES: Record<string, string> = {
   'Page URL': 'pageUrl',
   'Page Hostname': 'pageHostname',
@@ -35,6 +35,24 @@ export const BUILT_IN_VARIABLES: Record<string, string> = {
   'New History URL': 'newHistoryUrl',
   'Old History URL': 'oldHistoryUrl',
   'Page Hash': 'pageHash',
+  // Scroll depth, element visibility and video: confirmed against the sandbox container 2026-12-22.
+  // The UI names of the visibility variables differ from their enum names, and scroll direction is
+  // `scrollDepthDirection` (the API rejects `scrollDirection`).
+  'Scroll Depth Threshold': 'scrollDepthThreshold',
+  'Scroll Depth Units': 'scrollDepthUnits',
+  'Scroll Direction': 'scrollDepthDirection',
+  'Percent Visible': 'elementVisibilityRatio',
+  'On-Screen Duration': 'elementVisibilityTime',
+  'First Time Visible': 'elementVisibilityFirstTime',
+  'Last Time Visible': 'elementVisibilityRecentTime',
+  'Video Provider': 'videoProvider',
+  'Video URL': 'videoUrl',
+  'Video Title': 'videoTitle',
+  'Video Duration': 'videoDuration',
+  'Video Percent': 'videoPercent',
+  'Video Visible': 'videoVisible',
+  'Video Status': 'videoStatus',
+  'Video Current Time': 'videoCurrentTime',
 };
 
 export const BUILT_IN_VARIABLE_NAMES = Object.keys(BUILT_IN_VARIABLES);
