@@ -1,0 +1,41 @@
+name: Sandbox idempotency
+
+# Applies test/sandbox/analytics.yaml to the sandbox GTM container and GA4 property, checks that a
+# second plan is empty and drift is clean, then deletes what it created. Manual only: it writes to
+# a live container and needs the sandbox key, which a pull request from a fork must never reach.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox
+  cancel-in-progress: false
+
+jobs:
+  idempotency:
+    runs-on: ubuntu-latest
+    environment: sandbox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install -g npm@12.2.3
+      - run: npm ci
+      - run: npm run build
+      - name: Write the sandbox key
+        env:
+          SANDBOX_GOOGLE_CREDENTIALS: ${{ secrets.SANDBOX_GOOGLE_CREDENTIALS }}
+        run: |
+          umask 077
+          printf '%s' "$SANDBOX_GOOGLE_CREDENTIALS" > "$RUNNER_TEMP/sandbox-key.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sandbox-key.json" >> "$GITHUB_ENV"
+      - name: Apply twice, plan, drift, tear down
+        env:
+          GTM_ACCOUNT_ID: ${{ vars.SANDBOX_GTM_ACCOUNT_ID }}
+          GTM_CONTAINER_ID: ${{ vars.SANDBOX_GTM_CONTAINER_ID }}
+          GA4_PROPERTY_ID: ${{ vars.SANDBOX_GA4_PROPERTY_ID }}
+        run: test/sandbox/check-idempotency.sh
