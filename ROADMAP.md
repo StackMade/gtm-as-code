@@ -454,8 +454,8 @@ guards.
 Stability, not features.
 
 - Config schema versioning and `gtm-code migrate` between versions.
-- Rename support: a way to say "this id used to be called that" so a rename is an update rather than
-  a destroy-and-create.
+- Rename support: done. A `moved:` entry says "this id used to be called that", so a rename is an
+  update rather than a destroy-and-create.
 - In the companion `gtm-as-code-action` repository, a GitHub Marketplace listing and a
   `workflow_call` reusable workflow wrapping the action for callers who want the job-level form.
 - Documented API stability guarantees for the config schema and, if one is exposed by then, the

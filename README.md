@@ -197,6 +197,28 @@ A reference with no default that resolves to an unset variable fails validation.
 account, container, and property IDs, and any secrets, out of the YAML. Put them in environment
 variables instead, as `init`'s scaffold does.
 
+### Renaming a resource (`moved:`)
+
+The config key is a resource's identity, so changing it plans a delete of the old object and a
+create of a new one. For a GA4 custom dimension that means the old one is archived and the new one
+starts with no data. To rename instead, change the key and add a `moved:` entry:
+
+```yaml
+moved:
+  - { kind: gtm.tag, from: "GA4 - lead", to: generate_lead }
+  - { kind: ga4.dimension, from: plan, to: plan_type }
+```
+
+`plan` then shows one update, marked `(renamed from ...)`, and `apply` renames the object in place.
+`kind` is the resource type that `plan --format json` prints. Once applied, the entry does nothing
+and you can delete it.
+
+`ga4.keyEvent`, `ga4.calculatedMetric` and `ga4.eventCreateRule` can't be renamed: GA4 does not let
+you change the field their id comes from, or `apply` does not update it. Events can't be moved as a
+whole either; move the trigger and tag an event compiles to one by one. `validate` rejects an entry
+that repeats a `from` or a `to`, renames something to itself, or chains two renames; `plan` rejects
+one whose `to` is not declared, whose `from` still is, or whose old and new names both exist live.
+
 ### Config composition (`extends:`)
 
 A config can pull in `events:`/`gtm.{variables,triggers,tags,folders}:`/`ga4.{dimensions,metrics,keyEvents}:`
@@ -339,6 +361,9 @@ environments:                  # optional, see Environments above; needs --env <
       gtm: {}                  # google.ga4.{propertyId,measurementId} and ga4.streamWebsiteUrl
       ga4: {}                  # may differ per environment
     ga4: {}
+
+moved:                         # optional, see Renaming a resource above
+  - { kind: string, from: string, to: string }
 
 events:
   <event_name>:
@@ -837,7 +862,8 @@ change for this package.
 (`gtm.folder`, `gtm.environment`, `gtm.variable`, `gtm.trigger`, `gtm.tag`, `ga4.dimension`,
 `ga4.metric`, `ga4.keyEvent`, `ga4.audience`, `ga4.eventCreateRule`, `ga4.eventEditRule`,
 `ga4.calculatedMetric`, `ga4.channelGroup`, `ga4.measurementProtocolSecret`). `id` is the logical id
-from your config, the same one that appears as a YAML key under `events:`, `gtm:`, or `ga4:`.
+from your config, the same one that appears as a YAML key under `events:`, `gtm:`, or `ga4:`. An
+update that renames a resource through `moved:` also carries `movedFrom`, the old id.
 
 `--format markdown` prints a one-line counts summary and a table with the same three columns,
 formatted so a caller can post it as a PR comment as-is:
@@ -928,7 +954,7 @@ GA4 ownership tracking works in CI as long as `.analytics/state.json` is committ
 
 Not available yet. These are known gaps, so please don't file a bug for them:
 
-- `gtm-code migrate`, and rename support (a rename is currently a delete and a create)
+- `gtm-code migrate`
 - AMP built-in variables (a web container rejects them)
 - The `urlMatches` trigger filter operator
 - GTM custom templates; conversion linker and community-gallery template tags (their payloads need

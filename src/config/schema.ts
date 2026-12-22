@@ -220,6 +220,36 @@ export interface GtmEnvironmentDef {
   protected?: boolean;
 }
 
+/** One rename: the live `kind` resource called `from` is the one config now calls `to`. */
+export interface MoveDef {
+  kind: MovableKind;
+  from: string;
+  to: string;
+}
+
+/** Kinds whose id is a mutable name in GTM or GA4, so a rename can be an update. */
+export const MOVABLE_KINDS = [
+  'gtm.folder',
+  'gtm.variable',
+  'gtm.trigger',
+  'gtm.tag',
+  'gtm.environment',
+  'ga4.dimension',
+  'ga4.metric',
+  'ga4.audience',
+  'ga4.eventEditRule',
+  'ga4.channelGroup',
+  'ga4.measurementProtocolSecret',
+] as const;
+export type MovableKind = (typeof MOVABLE_KINDS)[number];
+/** Kinds whose id is immutable in GA4: a new id is a new object, whatever config says. */
+const IMMOVABLE_KINDS: Record<string, string> = {
+  'ga4.keyEvent': 'a key event is identified by its eventName, which GA4 does not let you change',
+  'ga4.calculatedMetric': 'a calculated metric is identified by its calculatedMetricId, which GA4 does not let you change',
+  'ga4.eventCreateRule': 'an event create rule is identified by its destinationEvent, which apply does not update',
+};
+export const MOVE_KEYS = ['kind', 'from', 'to'];
+
 export interface AnalyticsConfig {
   version: 1;
   project: { name: string };
@@ -255,11 +285,13 @@ export interface AnalyticsConfig {
     /** Stream-scoped, like `eventCreateRules`/`eventEditRules` — requires `streamWebsiteUrl`. */
     measurementProtocolSecrets: Record<string, unknown>;
   };
+  /** Pending renames, see `MoveDef`. Absent when the config has no `moved:` block. */
+  moved?: MoveDef[];
 }
 
 type Json = Record<string, unknown>;
 
-export const TOP_LEVEL_KEYS = ['version', 'project', 'google', 'events', 'gtm', 'ga4'];
+export const TOP_LEVEL_KEYS = ['version', 'project', 'google', 'events', 'gtm', 'ga4', 'moved'];
 export const PROJECT_KEYS = ['name'];
 export const GOOGLE_KEYS = ['gtm', 'ga4'];
 export const GOOGLE_GTM_KEYS = ['accountId', 'containerId', 'workspace'];
@@ -403,6 +435,7 @@ export function validateConfig(parsed: ParsedConfig): AnalyticsConfig {
   const events = validateEvents(parsed, root.events ?? {});
   const gtm = validateGtm(parsed, root.gtm ?? {});
   const ga4 = validateGa4(parsed, root.ga4 ?? {});
+  const moved = root.moved !== undefined ? validateMoved(parsed, root.moved) : undefined;
 
   checkCrossReferences(parsed, gtm, ga4);
   checkConsentLint(parsed, gtm);
@@ -419,7 +452,55 @@ export function validateConfig(parsed: ParsedConfig): AnalyticsConfig {
     events,
     gtm,
     ga4,
+    ...(moved ? { moved } : {}),
   };
+}
+
+/**
+ * Checks each entry on its own and against the others. Whether `to` is declared and `from` is gone
+ * is checked in `plan` (`checkMovedTargets`), because events compile into resources this function
+ * never sees.
+ */
+function validateMoved(parsed: ParsedConfig, raw: unknown): MoveDef[] {
+  if (!Array.isArray(raw)) {
+    fail(parsed, ['moved'], [
+      { label: 'Expected', value: 'a list of { kind, from, to }' },
+      { label: 'Received', value: describeType(raw) },
+    ]);
+  }
+  const moves = raw.map((item, index): MoveDef => {
+    const path = ['moved', String(index)];
+    const def = requireObject(parsed, item, path);
+    checkUnknownKeys(parsed, def, MOVE_KEYS, path);
+    if (typeof def.kind === 'string' && IMMOVABLE_KINDS[def.kind]) {
+      fail(parsed, [...path, 'kind'], [
+        { label: 'Cannot be renamed', value: def.kind },
+        { label: 'Why', value: IMMOVABLE_KINDS[def.kind] },
+      ]);
+    }
+    const kind = requireEnum(parsed, def.kind, MOVABLE_KINDS, [...path, 'kind']);
+    const from = requireString(parsed, def.from, [...path, 'from']);
+    const to = requireString(parsed, def.to, [...path, 'to']);
+    if (from === to) {
+      fail(parsed, [...path, 'to'], [{ label: 'Same as from', value: to }]);
+    }
+    return { kind, from, to };
+  });
+  const seen = new Set<string>();
+  for (const [index, move] of moves.entries()) {
+    for (const [side, id] of [['from', move.from], ['to', move.to]] as const) {
+      const key = `${move.kind}:${side}:${id}`;
+      if (seen.has(key)) fail(parsed, ['moved', String(index), side], [{ label: `The same ${side} twice`, value: `${move.kind} ${id}` }]);
+      seen.add(key);
+    }
+    if (moves.some((other) => other.kind === move.kind && other.to === move.from)) {
+      fail(parsed, ['moved', String(index), 'from'], [
+        { label: 'Chained rename', value: `${move.kind} ${move.from} is also the target of another entry` },
+        { label: 'Fix', value: 'move straight from the oldest name to the newest one' },
+      ]);
+    }
+  }
+  return moves;
 }
 
 export interface ConfigSummary {

@@ -290,6 +290,40 @@
         }
       },
       "additionalProperties": false
+    },
+    "moved": {
+      "description": "Pending renames. Each entry says the live kind resource called from is the one this config now calls to, so plan shows an update instead of a delete and a create. After apply the entry does nothing and can be removed. ga4.keyEvent, ga4.calculatedMetric and ga4.eventCreateRule cannot be renamed: their id is immutable in GA4 or not updated by apply.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "from", "to"],
+        "properties": {
+          "kind": {
+            "enum": [
+              "gtm.folder",
+              "gtm.variable",
+              "gtm.trigger",
+              "gtm.tag",
+              "gtm.environment",
+              "ga4.dimension",
+              "ga4.metric",
+              "ga4.audience",
+              "ga4.eventEditRule",
+              "ga4.channelGroup",
+              "ga4.measurementProtocolSecret"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "minLength": 1
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
     }
   },
   "additionalProperties": false,

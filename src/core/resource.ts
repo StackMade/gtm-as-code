@@ -8,5 +8,6 @@ export interface Resource {
 
 export type Change =
   | { operation: 'create'; resource: Resource }
-  | { operation: 'update'; before: Resource; after: Resource }
+  /** `movedFrom`: the old id, when a `moved:` entry renames this resource. */
+  | { operation: 'update'; before: Resource; after: Resource; movedFrom?: string }
   | { operation: 'delete'; resource: Resource };

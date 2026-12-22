@@ -245,6 +245,10 @@ async function execute(result: PlanResult): Promise<void> {
     const payload = toGa4Payload(kind, change.after.id, change.after.desiredState as Record<string, unknown>);
     await ga4.update(kind, name, payload, GA4_UPDATE_MASK[kind]);
     const key = ga4.stateKeyFor(kind, change.after.id);
+    if (change.movedFrom !== undefined) {
+      // A rename: the same GA4 object, tracked under its new id from now on.
+      state = recordManaged(forgetManaged(state, ga4.stateKeyFor(kind, change.movedFrom)), key, name);
+    }
     state = setProtected(state, key, (change.after.desiredState as Record<string, unknown>).protected === true);
     await writeState(statePath, state);
   }

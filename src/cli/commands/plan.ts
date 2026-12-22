@@ -3,6 +3,7 @@ import { loadConfig } from '../../config/loader.js';
 import { interpolateConfig } from '../../config/interpolation.js';
 import { validateConfig } from '../../config/schema.js';
 import { compileEvents, toResources } from '../../core/compile.js';
+import { checkMovedTargets, relabelMoved, type MovedFrom } from '../../core/moved.js';
 import { diff, deepEqual } from '../../core/diff.js';
 import type { Change, Resource } from '../../core/resource.js';
 import { readState } from '../../core/state.js';
@@ -117,7 +118,11 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
   const gtmIds: Record<string, string> = {};
   const ga4Names: Record<string, string> = {};
 
-  const [managedFolders, managedTriggers] = await Promise.all([gtm.listManaged('folder'), gtm.listManaged('trigger')]);
+  const moves = config.moved;
+  const movedFrom: MovedFrom = new Map();
+  const [managedFolders, managedTriggers] = (await Promise.all([gtm.listManaged('folder'), gtm.listManaged('trigger')])).map((listed) =>
+    relabelMoved(listed, moves, movedFrom),
+  );
   const folderGtmIdToLogicalId: Record<string, string> = {};
   for (const resource of managedFolders) {
     const gtmId = (resource.desiredState as GtmObject).folderId;
@@ -153,7 +158,7 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
     .filter((type) => !enabledBuiltInVariables.includes(type));
 
   for (const { kind, resources: managed } of gtmManaged) {
-    for (const resource of managed) {
+    for (const resource of relabelMoved(managed, moves, movedFrom)) {
       const object = resource.desiredState as GtmObject;
       const gtmId = object[gtmIdField(kind)];
       if (typeof gtmId === 'string') gtmIds[`${kind}:${resource.id}`] = gtmId;
@@ -168,7 +173,7 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
   const undeletableKeyEvents = new Set<string>();
 
   for (const { kind, resources: managed } of ga4Managed) {
-    for (const resource of managed) {
+    for (const resource of relabelMoved(managed, moves, movedFrom)) {
       const object = resource.desiredState as Ga4Object;
       if (object.name) ga4Names[`${kind}:${resource.id}`] = object.name;
       if (kind === 'keyEvent' && object.deletable === false) undeletableKeyEvents.add(resource.id);
@@ -179,7 +184,8 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
   }
 
   const desired = toResources(compiled);
-  const changes = diff(desired, remote);
+  checkMovedTargets(moves, desired);
+  const changes = diff(desired, remote, movedFrom);
   checkAudienceImmutableFields(changes);
   checkUndeletableKeyEvents(changes, undeletableKeyEvents);
 
@@ -258,7 +264,7 @@ function render(result: PlanResult, format: GlobalOptions['format']): void {
 export interface PlanJson {
   hasChanges: boolean;
   counts: PlanResult['counts'];
-  changes: Array<{ operation: Change['operation']; type: string; id: string }>;
+  changes: Array<{ operation: Change['operation']; type: string; id: string; movedFrom?: string }>;
   builtInVariablesToEnable?: string[];
   ga4Settings?: Ga4SettingsDiff;
 }
@@ -276,7 +282,8 @@ export function buildPlanJson({ changes, counts }: ChangeSummary): PlanJson {
     counts,
     changes: changes.map((change) => {
       const resource = resourceOf(change);
-      return { operation: change.operation, type: resource.type, id: resource.id };
+      const movedFrom = change.operation === 'update' ? change.movedFrom : undefined;
+      return { operation: change.operation, type: resource.type, id: resource.id, ...(movedFrom !== undefined ? { movedFrom } : {}) };
     }),
   };
 }
@@ -296,7 +303,8 @@ export function buildPlanMarkdown({ changes, counts }: ChangeSummary): string {
   for (const change of changes) {
     const resource = resourceOf(change);
     const symbol = { create: '+', update: '~', delete: '-' }[change.operation];
-    lines.push(`| ${symbol} ${change.operation} | ${KIND_LABEL[resource.type] ?? resource.type} | \`${resource.id}\` |`);
+    const moved = change.operation === 'update' && change.movedFrom !== undefined ? ` (renamed from \`${change.movedFrom}\`)` : '';
+    lines.push(`| ${symbol} ${change.operation} | ${KIND_LABEL[resource.type] ?? resource.type} | \`${resource.id}\`${moved} |`);
   }
   return lines.join('\n');
 }
@@ -394,7 +402,8 @@ function printLine(symbol: string, action: string, change: Change, showAction: b
   const resource = resourceOf(change);
   const kind = KIND_LABEL[resource.type] ?? resource.type;
   const label = showAction ? `${symbol} ${action} ${kind}` : `${symbol} ${kind}`;
-  console.log((label.length >= 20 ? `${label} ` : label.padEnd(20)) + resource.id);
+  const moved = change.operation === 'update' && change.movedFrom !== undefined ? ` (renamed from ${change.movedFrom})` : '';
+  console.log((label.length >= 20 ? `${label} ` : label.padEnd(20)) + resource.id + moved);
 }
 
 function printFieldDiff(before: unknown, after: unknown): void {

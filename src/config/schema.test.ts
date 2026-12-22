@@ -827,3 +827,50 @@ gtm:
     },
   );
 });
+
+test('moved: a rename entry validates and is returned as written', () => {
+  const config = validate(`
+moved:
+  - { kind: gtm.tag, from: old tag, to: new tag }
+  - { kind: ga4.dimension, from: plan, to: plan_type }
+`);
+  assert.deepEqual(config.moved, [
+    { kind: 'gtm.tag', from: 'old tag', to: 'new tag' },
+    { kind: 'ga4.dimension', from: 'plan', to: 'plan_type' },
+  ]);
+});
+
+test('moved: a config without the block has no moved key', () => {
+  assert.equal(validate('').moved, undefined);
+});
+
+test('moved: kinds with an immutable id are refused, naming why', () => {
+  for (const kind of ['ga4.keyEvent', 'ga4.calculatedMetric', 'ga4.eventCreateRule']) {
+    assert.throws(() => validate(`\nmoved:\n  - { kind: ${kind}, from: a, to: b }\n`), (error: unknown) => {
+      assert.ok(error instanceof ConfigError);
+      assert.match(String(error.message), /Cannot be renamed/);
+      return true;
+    });
+  }
+});
+
+test('moved: an unknown kind, from equal to, a repeated from or to, and a chain all fail', () => {
+  const bad = [
+    '  - { kind: gtm.tags, from: a, to: b }',
+    '  - { kind: gtm.tag, from: a, to: a }',
+    '  - { kind: gtm.tag, from: a, to: b }\n  - { kind: gtm.tag, from: a, to: c }',
+    '  - { kind: gtm.tag, from: a, to: c }\n  - { kind: gtm.tag, from: b, to: c }',
+    '  - { kind: gtm.tag, from: a, to: b }\n  - { kind: gtm.tag, from: b, to: c }',
+    '  - { kind: gtm.tag, from: a }',
+  ];
+  for (const entries of bad) assert.throws(() => validate(`\nmoved:\n${entries}\n`), ConfigError, entries);
+});
+
+test('moved: the same id may be renamed in two different kinds', () => {
+  const config = validate(`
+moved:
+  - { kind: gtm.trigger, from: lead, to: generate_lead }
+  - { kind: gtm.tag, from: lead, to: generate_lead }
+`);
+  assert.equal(config.moved?.length, 2);
+});
