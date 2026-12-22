@@ -52,6 +52,12 @@ gtm:
       enableDebug: true
   folders:
     idem-folder: {}
+  # Imported from the community gallery and tracked in .analytics/state.json, which teardown.yaml
+  # shares, so declaring nothing there deletes it after the tag below.
+  templates:
+    idem-consent-mode:
+      gallery: { owner: gtm-templates-simo-ahava, repository: consent-mode, version: 2363063bd8cac24c856273b3e2b4714b0b2587a5 }
+      acknowledgePermissions: true
   variables:
     idem constant:
       type: constant
@@ -67,6 +73,8 @@ gtm:
         - { variable: "{{Click Text}}", operator: matchesRegex, value: "^join", ignoreCase: true }
     idem scroll:
       type: scrollDepth
+    idem consent init:
+      type: consentInit
     idem visible:
       type: elementVisibility
       selectorType: CSS
@@ -82,6 +90,12 @@ gtm:
       linkerDomains: [example.com, example.org]
       urlPassthrough: true
       trigger: ["All Pages"]
+    idem consent default:
+      type: template
+      template: idem-consent-mode
+      parameter:
+        - { type: template, key: command, value: default }
+      trigger: [idem consent init]
     idem pixel:
       type: customImage
       url: https://example.com/pixel.gif

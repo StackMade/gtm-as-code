@@ -173,6 +173,13 @@
           "additionalProperties": {
             "$ref": "#/$defs/gtmEnvironment"
           }
+        },
+        "templates": {
+          "type": ["object", "null"],
+          "description": "Community-gallery templates, imported by commit sha and tracked in .analytics/state.json.",
+          "additionalProperties": {
+            "$ref": "#/$defs/gtmTemplate"
+          }
         }
       },
       "additionalProperties": false
@@ -305,6 +312,7 @@
               "gtm.trigger",
               "gtm.tag",
               "gtm.environment",
+              "gtm.template",
               "ga4.dimension",
               "ga4.metric",
               "ga4.audience",
@@ -663,7 +671,14 @@
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["customHtml", "customImage", "conversionLinker", "ga4Event", "googleTag"]
+          "enum": [
+            "customHtml",
+            "customImage",
+            "conversionLinker",
+            "ga4Event",
+            "googleTag",
+            "template"
+          ]
         },
         "trigger": {
           "type": "array",
@@ -698,6 +713,18 @@
         },
         "consent": {
           "$ref": "#/$defs/consent"
+        },
+        "template": {
+          "type": "string",
+          "minLength": 1,
+          "description": "type: template only. The gtm.templates key this tag is built from."
+        },
+        "parameter": {
+          "type": "array",
+          "description": "type: template only. GTM's own parameter list for the template's fields, passed through.",
+          "items": {
+            "$ref": "#/$defs/gtmParameter"
+          }
         }
       },
       "additionalProperties": true,
@@ -711,7 +738,34 @@
       },
       "then": {
         "required": ["consent"]
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "template"
+              }
+            }
+          },
+          "then": {
+            "required": ["template", "parameter"]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["template"]
+                },
+                {
+                  "required": ["parameter"]
+                }
+              ]
+            }
+          }
+        }
+      ]
     },
     "gtmEnvironment": {
       "type": "object",
@@ -725,6 +779,65 @@
         },
         "protected": {
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gtmTemplate": {
+      "type": "object",
+      "required": ["gallery", "acknowledgePermissions"],
+      "properties": {
+        "gallery": {
+          "type": "object",
+          "required": ["owner", "repository", "version"],
+          "properties": {
+            "owner": {
+              "type": "string",
+              "minLength": 1
+            },
+            "repository": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$",
+              "description": "Full commit sha, one listed in the repository's metadata.yaml."
+            }
+          },
+          "additionalProperties": false
+        },
+        "acknowledgePermissions": {
+          "const": true,
+          "description": "Importing grants the template the permissions it declares."
+        }
+      },
+      "additionalProperties": false
+    },
+    "gtmParameter": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": ["string", "number", "boolean"]
+        },
+        "list": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gtmParameter"
+          }
+        },
+        "map": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gtmParameter"
+          }
         }
       },
       "additionalProperties": false

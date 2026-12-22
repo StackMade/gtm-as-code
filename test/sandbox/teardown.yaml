@@ -1,6 +1,7 @@
 # Same container and property as analytics.yaml, nothing declared: applying it with
 # --allow-destroy removes what the fixture created, so every run starts from an empty sandbox.
-# It shares analytics.yaml's .analytics/state.json, which is how it finds the GA4 resources.
+# It shares analytics.yaml's .analytics/state.json, which is how it finds the GA4 resources and the
+# gallery template.
 version: 1
 
 project:

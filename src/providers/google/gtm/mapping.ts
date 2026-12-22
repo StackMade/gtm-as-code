@@ -1,4 +1,4 @@
-import type { GtmKind, GtmObject } from './client.js';
+import type { GtmKind, GtmObject, GtmTemplate } from './client.js';
 import { BUILT_IN_TRIGGERS, BUILT_IN_TRIGGER_IDS } from './builtin-triggers.js';
 
 /**
@@ -13,6 +13,8 @@ export interface MappingContext {
   triggerGtmIds?: Record<string, string>;
   /** Logical folder id -> GTM's own numeric folder id, for `parentFolderId`. */
   folderGtmIds?: Record<string, string>;
+  /** `gtm.templates` key -> the imported template's `galleryReference.galleryTemplateId`, for a template tag's `cvt_` type. */
+  templateGalleryIds?: Record<string, string>;
 }
 
 /** Trigger types with no configurable fields of their own — the GTM `type` string, plus any `filter`, is the payload. */
@@ -50,8 +52,33 @@ export const SUPPORTED_GTM_TYPES: Record<'variable' | 'trigger' | 'tag', readonl
     'googleTagSettings',
   ],
   trigger: [...BARE_TRIGGER_TYPES, 'elementVisibility', 'timer', 'triggerGroup', 'customEvent'],
-  tag: ['customHtml', 'customImage', 'conversionLinker', 'ga4Event', 'googleTag'],
+  tag: ['customHtml', 'customImage', 'conversionLinker', 'ga4Event', 'googleTag', 'template'],
 };
+
+/**
+ * A template tag's `parameter` list in one canonical form, applied to config and to what GTM reads
+ * back, so the two compare equal whatever order either side lists them in. Entries of a parameter
+ * list and of a `map` are sorted by `key`; a `list` keeps its order, since that order means
+ * something. Scalar values become strings, the only form GTM stores.
+ */
+export function canonicalParameters(parameters: readonly GtmParam[]): GtmParam[] {
+  const canonical = (param: GtmParam): GtmParam => {
+    const out: GtmParam = { ...param };
+    if (param.value !== undefined) out.value = String(param.value);
+    if (param.list) out.list = (param.list as GtmParam[]).map(canonical);
+    if (param.map) out.map = sortByKey(param.map.map(canonical));
+    return out;
+  };
+  return sortByKey(parameters.map(canonical));
+}
+
+function sortByKey(params: GtmParam[]): GtmParam[] {
+  const keyOf = (param: GtmParam) => param.key ?? '';
+  return [...params].sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0));
+}
+
+/** GTM's tag `type` for a tag built from a community-gallery template: `cvt_` and the template's gallery id. */
+export const GALLERY_TEMPLATE_TAG_PREFIX = 'cvt_';
 
 /**
  * A trigger `filter` entry's `operator` -> the GTM API's `Condition.type`. Readable names on the
@@ -447,7 +474,29 @@ function toGtmPayloadByType(
     return { ...payload, ...resolveTagTriggerIds(desiredState, context) };
   }
 
+  // A community-gallery template tag. Its `type` is only known once the template is imported, so
+  // `apply` imports templates first and passes their gallery ids in, the way trigger ids are.
+  if (kind === 'tag' && type === 'template') {
+    const template = String(desiredState.template);
+    const galleryTemplateId = context.templateGalleryIds?.[template];
+    if (!galleryTemplateId) {
+      throw new Error(`Tag "${resourceId}" uses template "${template}", which has not been imported into the container.`);
+    }
+    return {
+      name: resourceId,
+      type: `${GALLERY_TEMPLATE_TAG_PREFIX}${galleryTemplateId}`,
+      parameter: (desiredState.parameter ?? []) as GtmParam[],
+      ...resolveTagTriggerIds(desiredState, context),
+    };
+  }
+
   throw new Error(`No GTM payload mapping for ${kind} type "${type}"`);
+}
+
+/** A live gallery template in the shape `toResources` gives `gtm.templates.<key>`: where it came from, nothing else. */
+export function fromGtmTemplate(template: GtmTemplate): Record<string, unknown> {
+  const ref = template.galleryReference ?? {};
+  return { gallery: { owner: ref.owner, repository: ref.repository, version: ref.version } };
 }
 
 export interface ReverseMappingContext {
@@ -455,6 +504,8 @@ export interface ReverseMappingContext {
   triggerGtmIdToLogicalId?: Record<string, string>;
   /** GTM's own numeric folder id -> our logical folder id, to recover a resource's `folder`. */
   folderGtmIdToLogicalId?: Record<string, string>;
+  /** A managed template's `galleryTemplateId` -> its `gtm.templates` key, to recover a template tag. */
+  galleryTemplateIdToKey?: Record<string, string>;
 }
 
 export function fromGtmPayload(kind: GtmKind, object: GtmObject, context: ReverseMappingContext = {}): Record<string, unknown> {
@@ -621,12 +672,21 @@ function fromGtmPayloadByType(kind: GtmKind, object: GtmObject, context: Reverse
     };
   }
 
+  // Only a template this tool imported and tracks in state; any other `cvt_` tag stays unsupported.
+  const template =
+    kind === 'tag' && typeof object.type === 'string' && object.type.startsWith(GALLERY_TEMPLATE_TAG_PREFIX)
+      ? context.galleryTemplateIdToKey?.[object.type.slice(GALLERY_TEMPLATE_TAG_PREFIX.length)]
+      : undefined;
+  if (template !== undefined) {
+    return { type: 'template', template, parameter: canonicalParameters(parameter), ...recoverTagTriggerIds(object, context) };
+  }
+
   throw new Error(`No reverse mapping for ${kind} type "${String(object.type)}"`);
 }
 
-interface GtmParam {
+export interface GtmParam {
   type: string;
-  key: string;
+  key?: string;
   value?: string;
   list?: unknown[];
   map?: GtmParam[];

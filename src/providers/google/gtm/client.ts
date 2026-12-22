@@ -1,5 +1,6 @@
 import type { AuthClient } from 'google-auth-library';
 import type { Resource } from '../../../core/resource.js';
+import { findManagedId, stateKey, type StateFile } from '../../../core/state.js';
 import { GtmApiError, extractApiStatus } from './errors.js';
 import { buildOwnershipNotes, extractUserNotes, parseOwnershipNotes } from './ownership.js';
 
@@ -50,6 +51,28 @@ export interface GtmUserPermission {
   emailAddress?: string;
   accountAccess?: { permission?: string };
   containerAccess?: Array<{ containerId: string; permission: string }>;
+}
+
+/** A community-gallery template as GTM returns it. `templateData` is left out: nothing here reads it. */
+export interface GtmTemplate {
+  templateId?: string;
+  path?: string;
+  /** GTM's display name of the template, not the config key. */
+  name?: string;
+  galleryReference?: {
+    host?: string;
+    owner?: string;
+    repository?: string;
+    version?: string;
+    galleryTemplateId?: string;
+  };
+}
+
+/** Where a gallery template comes from: `gtm.templates.<key>.gallery`. */
+export interface GalleryRef {
+  owner: string;
+  repository: string;
+  version: string;
 }
 
 type GtmListResponse = Record<string, unknown> & { nextPageToken?: string };
@@ -192,6 +215,96 @@ export class GtmClient {
       await this.auth.request({ url: `${this.collectionUrl(kind)}/${gtmId}`, method: 'DELETE' });
     } catch (error) {
       throw new GtmApiError(`delete ${kind}`, resourceId, extractApiStatus(error), { cause: error });
+    }
+  }
+
+  private templatesUrl(): string {
+    const { accountId, containerId, workspaceId } = this.ref;
+    return `${BASE_URL}/accounts/${accountId}/containers/${containerId}/workspaces/${workspaceId}/templates`;
+  }
+
+  /**
+   * State-file key for a gallery template. A template has no `notes` to carry an ownership stamp,
+   * so it is tracked in state by `templateId`, which stays the same when GTM replaces the workspace
+   * on a new version; its `path` names the workspace and would not.
+   */
+  templateStateKey(key: string): string {
+    return stateKey('google', 'gtm.template', this.ref.containerId, key);
+  }
+
+  /** Every template in the workspace, paged to the end. */
+  async listTemplates(): Promise<GtmTemplate[]> {
+    const templates: GtmTemplate[] = [];
+    let pageToken: string | undefined;
+    try {
+      do {
+        const response = await this.auth.request<{ template?: GtmTemplate[]; nextPageToken?: string }>({
+          url: this.templatesUrl(),
+          params: pageToken ? { pageToken } : undefined,
+        });
+        templates.push(...(response.data.template ?? []));
+        pageToken = response.data.nextPageToken;
+      } while (pageToken);
+    } catch (error) {
+      throw new GtmApiError('list templates', this.ref.containerId, extractApiStatus(error), { cause: error });
+    }
+    return templates;
+  }
+
+  /**
+   * Templates whose `templateId` state records, as Resources keyed by config key. A template nobody
+   * recorded is never returned, so `plan` never offers to delete it. A recorded id that is no longer
+   * listed is skipped, which plans a create.
+   */
+  async listManagedTemplates(state: StateFile): Promise<Resource[]> {
+    const resources: Resource[] = [];
+    for (const template of await this.listTemplates()) {
+      if (!template.templateId) continue;
+      const key = findManagedId(state, 'google', 'gtm.template', this.ref.containerId, template.templateId);
+      if (key === null) continue;
+      resources.push({ id: key, type: 'gtm.template', provider: 'google', desiredState: template });
+    }
+    return resources;
+  }
+
+  /**
+   * Imports a community-gallery template. Each call creates a new template, even for a sha already
+   * imported, so `apply` calls it only for a key state does not track yet.
+   */
+  async importTemplateFromGallery(key: string, gallery: GalleryRef): Promise<GtmTemplate> {
+    try {
+      const response = await this.auth.request<GtmTemplate>({
+        url: `${this.templatesUrl()}:import_from_gallery`,
+        method: 'POST',
+        params: {
+          galleryOwner: gallery.owner,
+          galleryRepository: gallery.repository,
+          gallerySha: gallery.version,
+          acknowledgePermissions: true,
+        },
+      });
+      return response.data;
+    } catch (error) {
+      const status = extractApiStatus(error);
+      const httpStatus = (error as { response?: { status?: number } } | null)?.response?.status;
+      if (status === 'NOT_FOUND' || httpStatus === 404) {
+        throw new Error(
+          `Unable to import template "${key}" from github.com/${gallery.owner}/${gallery.repository} at ${gallery.version}: ` +
+            'GTM answered "Not found or permission denied". The gallery only imports a version listed in the ' +
+            "repository's metadata.yaml, so check that the repository exists and that this sha is one of the versions listed there.",
+          { cause: error },
+        );
+      }
+      throw new GtmApiError('import template', key, status, { cause: error });
+    }
+  }
+
+  /** `path` is the template's own `path` as listed in the current workspace. */
+  async deleteTemplate(key: string, path: string): Promise<void> {
+    try {
+      await this.auth.request({ url: `${BASE_URL}/${path}`, method: 'DELETE' });
+    } catch (error) {
+      throw new GtmApiError('delete template', key, extractApiStatus(error), { cause: error });
     }
   }
 

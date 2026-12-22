@@ -3,7 +3,13 @@ import { locateLine, locateFile, type ParsedConfig } from './parser.js';
 import { closestMatch } from './suggest.js';
 import { BUILT_IN_VARIABLE_NAMES } from '../providers/google/gtm/builtin-variables.js';
 import { BUILT_IN_TRIGGERS, BUILT_IN_TRIGGER_NAMES } from '../providers/google/gtm/builtin-triggers.js';
-import { SUPPORTED_GTM_TYPES, TRIGGER_FILTER_OPERATORS, type TriggerFilterCondition } from '../providers/google/gtm/mapping.js';
+import {
+  canonicalParameters,
+  SUPPORTED_GTM_TYPES,
+  TRIGGER_FILTER_OPERATORS,
+  type GtmParam,
+  type TriggerFilterCondition,
+} from '../providers/google/gtm/mapping.js';
 
 export interface EventParameterDef {
   /** `items` is GA4's ecommerce item array (view_item, add_to_cart, purchase, ...). */
@@ -45,6 +51,10 @@ export interface TagDef extends ResourceDef {
   teardownTags?: string[];
   /** Consent this tag requires before firing (GTM's `consentSettings`). */
   consent?: ConsentDef;
+  /** `type: template` only: the `gtm.templates` key the tag is built from. */
+  template?: string;
+  /** `type: template` only: GTM's own parameter list, passed through in canonical order. */
+  parameter?: GtmParam[];
 }
 
 export interface DimensionDef {
@@ -220,6 +230,13 @@ export interface GtmEnvironmentDef {
   protected?: boolean;
 }
 
+/** A community-gallery template, imported by sha and tracked in `.analytics/state.json`. */
+export interface GtmTemplateDef {
+  gallery: { owner: string; repository: string; version: string };
+  /** Importing grants the template the permissions it declares, so config has to say so. Always `true`. */
+  acknowledgePermissions: true;
+}
+
 /** One rename: the live `kind` resource called `from` is the one config now calls `to`. */
 export interface MoveDef {
   kind: MovableKind;
@@ -234,6 +251,8 @@ export const MOVABLE_KINDS = [
   'gtm.trigger',
   'gtm.tag',
   'gtm.environment',
+  // Only the state entry changes: GTM never sees the key.
+  'gtm.template',
   'ga4.dimension',
   'ga4.metric',
   'ga4.audience',
@@ -265,6 +284,7 @@ export interface AnalyticsConfig {
     folders: Record<string, unknown>;
     builtInVariables: string[];
     environments: Record<string, GtmEnvironmentDef>;
+    templates: Record<string, GtmTemplateDef>;
   };
   ga4: {
     dimensions: Record<string, DimensionDef>;
@@ -313,7 +333,9 @@ export const PROJECT_KEYS = ['name'];
 export const GOOGLE_KEYS = ['gtm', 'ga4'];
 export const GOOGLE_GTM_KEYS = ['accountId', 'containerId', 'workspace'];
 export const GOOGLE_GA4_KEYS = ['propertyId', 'measurementId'];
-export const GTM_TOP_LEVEL_KEYS = ['variables', 'triggers', 'tags', 'folders', 'builtInVariables', 'environments'];
+export const GTM_TOP_LEVEL_KEYS = ['variables', 'triggers', 'tags', 'folders', 'builtInVariables', 'environments', 'templates'];
+export const GTM_TEMPLATE_KEYS = ['gallery', 'acknowledgePermissions'];
+export const GTM_TEMPLATE_GALLERY_KEYS = ['owner', 'repository', 'version'];
 export const CONSENT_KEYS = ['status', 'types'];
 export const CONSENT_STATUSES = ['needed', 'notNeeded'] as const;
 export const EVENT_KEYS = ['description', 'keyEvent', 'parameters', 'consent'];
@@ -661,7 +683,55 @@ function validateGtm(parsed: ParsedConfig, raw: unknown): AnalyticsConfig['gtm']
     folders: requireObject(parsed, container.folders ?? {}, ['gtm', 'folders']),
     builtInVariables: validateBuiltInVariables(parsed, container.builtInVariables ?? [], ['gtm', 'builtInVariables']),
     environments: validateGtmEnvironments(parsed, container.environments ?? {}, ['gtm', 'environments']),
+    templates: validateGtmTemplates(parsed, container.templates ?? {}, ['gtm', 'templates']),
   };
+}
+
+const GALLERY_SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * Community-gallery templates. `.tpl` files from disk are not supported. `version` is the full
+ * commit sha, and the gallery only imports one listed in the repository's metadata.yaml.
+ */
+function validateGtmTemplates(parsed: ParsedConfig, raw: unknown, path: string[]): Record<string, GtmTemplateDef> {
+  const map = requireObject(parsed, raw, path);
+  const result: Record<string, GtmTemplateDef> = {};
+  for (const [key, value] of Object.entries(map)) {
+    const entryPath = [...path, key];
+    const entry = requireObject(parsed, value, entryPath);
+    checkUnknownKeys(parsed, entry, GTM_TEMPLATE_KEYS, entryPath);
+    const gallery = requireObject(parsed, entry.gallery, [...entryPath, 'gallery']);
+    checkUnknownKeys(parsed, gallery, GTM_TEMPLATE_GALLERY_KEYS, [...entryPath, 'gallery']);
+    const owner = requireString(parsed, gallery.owner, [...entryPath, 'gallery', 'owner']);
+    const repository = requireString(parsed, gallery.repository, [...entryPath, 'gallery', 'repository']);
+    const version = requireString(parsed, gallery.version, [...entryPath, 'gallery', 'version']);
+    if (!GALLERY_SHA.test(version)) {
+      fail(parsed, [...entryPath, 'gallery', 'version'], [
+        { label: 'Expected', value: 'a full 40-character lowercase commit sha from the repository' },
+        { label: 'Received', value: version },
+      ]);
+    }
+    if (entry.acknowledgePermissions !== true) {
+      fail(parsed, [...entryPath, 'acknowledgePermissions'], [
+        { label: 'Expected', value: 'acknowledgePermissions: true' },
+        { label: 'Received', value: describeType(entry.acknowledgePermissions) },
+        {
+          label: 'Why',
+          value: 'importing a gallery template grants it the permissions it declares (such as injecting scripts or reading cookies); review them and set this to true',
+        },
+      ]);
+    }
+    // Both would map to one cvt_ tag type, and reading a tag back could not tell which key it used.
+    const twin = Object.entries(result).find(([, other]) => other.gallery.owner === owner && other.gallery.repository === repository);
+    if (twin) {
+      fail(parsed, [...entryPath, 'gallery'], [
+        { label: 'Same gallery template as', value: `gtm.templates.${twin[0]}` },
+        { label: 'Fix', value: 'declare each gallery repository once and use that key from every tag' },
+      ]);
+    }
+    result[key] = { gallery: { owner, repository, version }, acknowledgePermissions: true };
+  }
+  return result;
 }
 
 export const GTM_ENVIRONMENT_KEYS = ['url', 'enableDebug', 'protected'];
@@ -823,8 +893,10 @@ function validateTagMap(parsed: ParsedConfig, raw: unknown, path: string[]): Rec
     const folder = def.folder !== undefined ? requireString(parsed, def.folder, [...itemPath, 'folder']) : undefined;
     const consent = def.consent !== undefined ? validateConsent(parsed, def.consent, [...itemPath, 'consent']) : undefined;
     const isProtected = def.protected !== undefined ? requireBoolean(parsed, def.protected, [...itemPath, 'protected']) : undefined;
+    const templateFields = validateTemplateTagFields(parsed, def, type, itemPath);
     result[name] = {
       ...def,
+      ...templateFields,
       type,
       trigger,
       exceptTrigger,
@@ -837,6 +909,65 @@ function validateTagMap(parsed: ParsedConfig, raw: unknown, path: string[]): Rec
   }
   return result;
 }
+
+/**
+ * A `type: template` tag needs `template` and a `parameter` list; any other type takes neither.
+ * The parameter list is GTM's own, passed through: each template defines its fields, so only the
+ * shape GTM needs is checked. Whether `template` names a declared key is checked with the other
+ * cross-references.
+ */
+function validateTemplateTagFields(parsed: ParsedConfig, def: Json, type: string, path: string[]): Pick<TagDef, 'template' | 'parameter'> {
+  if (type !== 'template') {
+    for (const field of ['template', 'parameter'] as const) {
+      if (def[field] !== undefined) {
+        fail(parsed, [...path, field], [{ label: 'Only on a template tag', value: `\`${field}\` belongs to \`type: template\` tags` }]);
+      }
+    }
+    return {};
+  }
+  const template = requireString(parsed, def.template, [...path, 'template']);
+  if (!Array.isArray(def.parameter)) {
+    fail(parsed, [...path, 'parameter'], [
+      { label: 'Expected', value: "a list of GTM parameters, e.g. [{ type: template, key: command, value: default }]" },
+      { label: 'Received', value: describeType(def.parameter) },
+    ]);
+  }
+  return { template, parameter: canonicalParameters(validateGtmParameters(parsed, def.parameter, [...path, 'parameter'], true)) };
+}
+
+/** GTM Parameter objects: `type` always, `key` on a top-level or `map` entry, `value`/`list`/`map` as written. */
+function validateGtmParameters(parsed: ParsedConfig, raw: unknown[], path: string[], keyed: boolean): GtmParam[] {
+  return raw.map((item, index) => {
+    const itemPath = [...path, String(index)];
+    const param = requireObject(parsed, item, itemPath);
+    checkUnknownKeys(parsed, param, GTM_PARAMETER_KEYS, itemPath);
+    const type = requireString(parsed, param.type, [...itemPath, 'type']);
+    if (keyed) requireString(parsed, param.key, [...itemPath, 'key']);
+    else if (param.key !== undefined) requireString(parsed, param.key, [...itemPath, 'key']);
+    if (param.value !== undefined && !['string', 'number', 'boolean'].includes(typeof param.value)) {
+      fail(parsed, [...itemPath, 'value'], [
+        { label: 'Expected', value: 'a string, number or boolean' },
+        { label: 'Received', value: describeType(param.value) },
+      ]);
+    }
+    for (const field of ['list', 'map'] as const) {
+      if (param[field] !== undefined && !Array.isArray(param[field])) {
+        fail(parsed, [...itemPath, field], [
+          { label: 'Expected', value: 'a list of GTM parameters' },
+          { label: 'Received', value: describeType(param[field]) },
+        ]);
+      }
+    }
+    return {
+      ...(param as unknown as GtmParam),
+      type,
+      ...(Array.isArray(param.list) ? { list: validateGtmParameters(parsed, param.list, [...itemPath, 'list'], false) } : {}),
+      ...(Array.isArray(param.map) ? { map: validateGtmParameters(parsed, param.map, [...itemPath, 'map'], true) } : {}),
+    };
+  });
+}
+
+export const GTM_PARAMETER_KEYS = ['type', 'key', 'value', 'list', 'map'];
 
 function validateConsent(parsed: ParsedConfig, raw: unknown, path: string[]): ConsentDef {
   const def = requireObject(parsed, raw, path);
@@ -1614,6 +1745,15 @@ function checkCrossReferences(
         }
       }
     }
+  }
+
+  for (const [name, tag] of Object.entries(gtm.tags)) {
+    if (tag.template === undefined || tag.template in gtm.templates) continue;
+    const suggestion = closestMatch(tag.template, Object.keys(gtm.templates));
+    const body = [{ label: 'Unknown template', value: tag.template }];
+    if (suggestion) body.push({ label: 'Did you mean', value: suggestion });
+    else body.push({ label: 'Fix', value: 'declare it under gtm.templates' });
+    fail(parsed, ['gtm', 'tags', name, 'template'], body);
   }
 
   for (const [name, tag] of Object.entries(gtm.tags)) {

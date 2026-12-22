@@ -276,6 +276,64 @@ environments carry no stamp, so this tool never lists, updates or deletes them.
 This is separate from the config-level `environments:` block below, which is about which container
 a run targets. The two are unrelated and can be used together or apart.
 
+### Gallery templates
+
+A tag type that GTM doesn't ship comes from a template in the
+[Community Template Gallery](https://tagmanager.google.com/gallery/). Declare the template under
+`gtm.templates`, then use it from a tag with `type: template`:
+
+```yaml
+gtm:
+  templates:
+    consent-mode:
+      gallery: { owner: gtm-templates-simo-ahava, repository: consent-mode, version: 2363063bd8cac24c856273b3e2b4714b0b2587a5 }
+      acknowledgePermissions: true
+  triggers:
+    consent init:
+      type: consentInit
+  tags:
+    consent default:
+      type: template
+      template: consent-mode
+      parameter:                       # GTM's own parameter list, passed through as written
+        - { type: template, key: command, value: default }
+      trigger: [consent init]
+```
+
+`gallery` names the GitHub repository the template lives in. `version` is a full 40-character
+commit sha, and it has to be one of the versions listed in the repository's `metadata.yaml`. The
+gallery doesn't import any other commit, and GTM answers an unlisted sha with "Not found or
+permission denied".
+
+`acknowledgePermissions: true` is required. Importing a template grants it the permissions it
+declares, such as injecting scripts or reading cookies, so check them in the
+gallery before adding the line. A reviewer then sees that grant in the pull request.
+
+A template tag's `parameter` is the template's own field list in GTM's format: `type`, `key`, and
+`value`, `list` or `map`. Each template defines its own fields, so `validate` checks only that shape,
+not the field names. The quickest way to get them right is to set up the tag once in the GTM UI and
+copy the `parameter` list from the API or a container export. When comparing with GTM, the order of
+keyed entries doesn't matter; the entries of a `list` keep their order. `plan` shows the tag as `template: consent-mode`; `apply` imports the template first and then
+writes the tag with the type GTM assigned it on import (`cvt_` and the template's gallery id).
+
+How templates are tracked:
+
+- A template has no `notes` field to carry an ownership stamp, so `apply` records each one it imports
+  in `.analytics/state.json`, by GTM's `templateId`. Only templates recorded there are ever matched or
+  deleted. A template added in the GTM UI is left alone, and so is a tag built from it.
+- If the recorded template no longer exists in the container, `plan` shows it as a create.
+- Removing a template from config deletes it, after the tags that used it are deleted or changed.
+- Each gallery repository can be declared under one key only.
+- A different `version` fails `plan`. Importing again would add a second copy of the template, not
+  upgrade the first, so `gtm-code` doesn't do it. Upgrade the template in the GTM UI, then set
+  `version` to the sha it now reports. The same goes for a changed `owner` or `repository`, which
+  is a different template: give it a new key.
+- Renaming a template's key with `moved:` (`kind: gtm.template`) only relabels the state entry.
+  Nothing in GTM changes.
+
+Templates written from a `.tpl` file on disk aren't supported, and neither is a template created
+in the GTM UI. `pull` and `adopt` skip templates, and `pull` skips tags built from one.
+
 ### Environments
 
 One tracking plan, several places to apply it. An `environments:` block declares named sets of
@@ -460,6 +518,10 @@ gtm:
   builtInVariables: [string, ...]  # optional, GTM display names e.g. "Click Text", "Page Path"
   environments:
     <name>: { url: string, enableDebug: boolean, protected: boolean }
+  templates:                   # community-gallery templates, see Gallery templates above
+    <key>:
+      gallery: { owner: string, repository: string, version: string }  # version: a 40-character sha
+      acknowledgePermissions: true                                    # required
   folders:
     <name>: {}
   variables:
@@ -485,12 +547,14 @@ gtm:
       # setupTags/teardownTags (optional) reference other tag names, mapping to GTM's
       #   setupTag/teardownTag tag sequencing
       # folder (optional, on variables/triggers/tags too) references a name under gtm.folders
-      # protected (optional, on any gtm.* resource) requires --allow-destroy-protected, on top of
+      # protected (optional, on any gtm.* resource but a template) requires --allow-destroy-protected, on top of
       #   --allow-destroy, before apply may delete it
       # consent (required on ga4Event/googleTag tags) maps to GTM's consentSettings; types is only
       #   allowed when status is needed
       # type: conversionLinker takes linkerDomains: [string, ...] (turns on cross-domain linking)
       #   and urlPassthrough: boolean, both optional
+      # type: template takes template: <key under gtm.templates> and parameter: [{ type, key,
+      #   value | list | map }, ...], both required and allowed on no other type
 
 ga4:
   dimensions:
@@ -909,6 +973,9 @@ field). GTM ownership, and its own `protected` flag, are tracked differently, vi
 this tool writes onto each GTM object it manages. Resources not tracked as managed are never
 touched or deleted.
 
+It also records the gallery templates `apply` imported, by `templateId`, because a GTM template has
+no `notes` field to stamp. A template it doesn't record is never deleted.
+
 It also records the users an `access:` block has granted access to, per container and property, so
 that removing one from the block plans a revoke. Users it doesn't record are never revoked.
 
@@ -1074,9 +1141,8 @@ Not available yet. These are known gaps, so please don't file a bug for them:
 - `gtm-code migrate`
 - AMP built-in variables (a web container rejects them)
 - The `urlMatches` trigger filter operator
-- GTM custom templates and community-gallery template tags (their payloads need a gallery
-  template's own parameter schema, which this tool can't live-verify against a sandbox container).
-  See [Schema](#schema) for what is covered
+- Custom templates from a `.tpl` file. Community-gallery templates are supported, see
+  [Gallery templates](#gallery-templates)
 - A single run writing to more than one container or property at once. Several environments mean
   several runs, one per `--env`; see [Environments](#environments)
 - Access as code (`access:`) is built but has not been checked against a live container or property

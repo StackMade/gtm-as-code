@@ -133,6 +133,9 @@ export function toResources(config: AnalyticsConfig): Resource[] {
   for (const [id, def] of Object.entries(config.gtm.triggers)) push(id, 'gtm.trigger', def);
   for (const [id, def] of Object.entries(config.gtm.tags)) push(id, 'gtm.tag', def);
   for (const [id, def] of Object.entries(config.gtm.environments)) push(id, 'gtm.environment', def);
+  // Only where the template comes from is compared: `templateData` is GTM's, and the permission
+  // acknowledgement is a config-side gate with nothing live to match.
+  for (const [id, def] of Object.entries(config.gtm.templates)) push(id, 'gtm.template', { gallery: def.gallery });
   for (const [id, def] of Object.entries(config.ga4.dimensions)) push(id, 'ga4.dimension', def);
   for (const [id, def] of Object.entries(config.ga4.metrics)) push(id, 'ga4.metric', def);
   for (const [id, def] of Object.entries(config.ga4.keyEvents)) push(id, 'ga4.keyEvent', def);

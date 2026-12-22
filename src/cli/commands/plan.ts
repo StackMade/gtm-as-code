@@ -16,8 +16,8 @@ import {
   scopesFor,
   type AccessLive,
 } from '../../providers/google/access.js';
-import { GtmClient, resolveWorkspaceId, gtmIdField, type GtmKind, type GtmObject } from '../../providers/google/gtm/client.js';
-import { fromGtmPayload } from '../../providers/google/gtm/mapping.js';
+import { GtmClient, resolveWorkspaceId, gtmIdField, type GtmKind, type GtmObject, type GtmTemplate } from '../../providers/google/gtm/client.js';
+import { fromGtmPayload, fromGtmTemplate } from '../../providers/google/gtm/mapping.js';
 import { BUILT_IN_VARIABLES } from '../../providers/google/gtm/builtin-variables.js';
 import { Ga4Client, type Ga4Kind, type Ga4Object } from '../../providers/google/ga4/client.js';
 import { diffGa4Settings, hasGa4SettingsChanges, resolveGa4Stream, type Ga4SettingsDiff } from '../../providers/google/ga4/settings.js';
@@ -47,6 +47,7 @@ const KIND_LABEL: Record<string, string> = {
   'gtm.variable': 'variable',
   'gtm.trigger': 'trigger',
   'gtm.tag': 'tag',
+  'gtm.template': 'template',
   'ga4.dimension': 'custom dimension',
   'ga4.metric': 'custom metric',
   'ga4.keyEvent': 'key event',
@@ -74,6 +75,8 @@ export interface PlanResult {
   ga4Names: Record<string, string>;
   triggerGtmIdToLogicalId: Record<string, string>;
   folderGtmIdToLogicalId: Record<string, string>;
+  /** `gtm.templates` key -> GTM's `templateId`, `path` and `galleryTemplateId` for each template state tracks and GTM still lists. */
+  templates: Record<string, { templateId: string; path: string; galleryTemplateId?: string }>;
   /** Built-in variables declared in config but not yet enabled remotely. Additive only — never disabled by `apply`. */
   builtInVariablesToEnable: string[];
   /** GA4 property/stream settings (retention, Google Signals, enhanced measurement) that differ from live state. */
@@ -148,9 +151,9 @@ export async function computePlan(opts: GlobalOptions, scopes: string[], accessS
 
   const moves = config.moved;
   const movedFrom: MovedFrom = new Map();
-  const [managedFolders, managedTriggers] = (await Promise.all([gtm.listManaged('folder'), gtm.listManaged('trigger')])).map((listed) =>
-    relabelMoved(listed, moves, movedFrom),
-  );
+  const [managedFolders, managedTriggers, managedTemplates] = (
+    await Promise.all([gtm.listManaged('folder'), gtm.listManaged('trigger'), gtm.listManagedTemplates(state)])
+  ).map((listed) => relabelMoved(listed, moves, movedFrom));
   const folderGtmIdToLogicalId: Record<string, string> = {};
   for (const resource of managedFolders) {
     const gtmId = (resource.desiredState as GtmObject).folderId;
@@ -160,6 +163,17 @@ export async function computePlan(opts: GlobalOptions, scopes: string[], accessS
   for (const resource of managedTriggers) {
     const gtmId = (resource.desiredState as GtmObject).triggerId;
     if (typeof gtmId === 'string') triggerGtmIdToLogicalId[gtmId] = resource.id;
+  }
+
+  // Read before tags: a tag's `cvt_<galleryTemplateId>` type maps back to the template's key.
+  const templates: PlanResult['templates'] = {};
+  const galleryTemplateIdToKey: Record<string, string> = {};
+  for (const resource of managedTemplates) {
+    const template = resource.desiredState as GtmTemplate;
+    const galleryTemplateId = template.galleryReference?.galleryTemplateId;
+    templates[resource.id] = { templateId: template.templateId ?? '', path: template.path ?? '', galleryTemplateId };
+    if (galleryTemplateId) galleryTemplateIdToKey[galleryTemplateId] = resource.id;
+    remote.push({ ...resource, desiredState: fromGtmTemplate(template) });
   }
 
   // Folders and triggers had to be read first — reverse mapping needs them — but nothing
@@ -191,7 +205,7 @@ export async function computePlan(opts: GlobalOptions, scopes: string[], accessS
       const object = resource.desiredState as GtmObject;
       const gtmId = object[gtmIdField(kind)];
       if (typeof gtmId === 'string') gtmIds[`${kind}:${resource.id}`] = gtmId;
-      const desiredState = fromGtmPayload(kind, object, { triggerGtmIdToLogicalId, folderGtmIdToLogicalId });
+      const desiredState = fromGtmPayload(kind, object, { triggerGtmIdToLogicalId, folderGtmIdToLogicalId, galleryTemplateIdToKey });
       if (object.__protected) desiredState.protected = true;
       remote.push({ ...resource, desiredState });
     }
@@ -223,6 +237,7 @@ export async function computePlan(opts: GlobalOptions, scopes: string[], accessS
   checkMovedTargets(moves, desired);
   const changes = diff(desired, remote, movedFrom);
   checkAudienceImmutableFields(changes);
+  checkTemplateUpdates(changes);
   checkUndeletableKeyEvents(changes, undeletableKeyEvents);
 
   const counts = { create: 0, update: 0, delete: 0 };
@@ -240,6 +255,7 @@ export async function computePlan(opts: GlobalOptions, scopes: string[], accessS
     ga4Names,
     triggerGtmIdToLogicalId,
     folderGtmIdToLogicalId,
+    templates,
     builtInVariablesToEnable,
     ga4Settings,
     measurementId: derivedMeasurementId,
@@ -269,6 +285,32 @@ export function checkAudienceImmutableFields(changes: Change[]): void {
           'or revert the change if it was accidental.',
       );
     }
+  }
+}
+
+/**
+ * A gallery template cannot be updated in place: importing again creates a second template, and no
+ * upgrade through the API has been verified. A rename (`moved:`) only relabels state, so it is the
+ * one update allowed. A new version is upgraded in the GTM UI first, then config follows it.
+ */
+export function checkTemplateUpdates(changes: Change[]): void {
+  for (const change of changes) {
+    if (change.operation !== 'update' || change.after.type !== 'gtm.template') continue;
+    if (deepEqual(change.before.desiredState, change.after.desiredState)) continue;
+    const live = (change.before.desiredState as { gallery: { owner?: string; repository?: string; version?: string } }).gallery;
+    const wanted = (change.after.desiredState as { gallery: { owner: string; repository: string; version: string } }).gallery;
+    if (live.owner === wanted.owner && live.repository === wanted.repository) {
+      throw new Error(
+        `gtm.templates.${change.after.id} changes version from ${live.version} to ${wanted.version}. gtm-as-code does not ` +
+          'upgrade an imported template, because importing again creates a second one. Upgrade the template in the GTM UI, ' +
+          `then set version to the sha it reports, or set version back to ${live.version}.`,
+      );
+    }
+    throw new Error(
+      `gtm.templates.${change.after.id} now points at github.com/${wanted.owner}/${wanted.repository}, but the imported template ` +
+        `came from github.com/${live.owner}/${live.repository}. That is a different template: declare it under a new key, ` +
+        'and remove this one once no tag uses it.',
+    );
   }
 }
 

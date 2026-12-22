@@ -6,7 +6,7 @@ import { withStateLock } from '../../core/lock.js';
 import type { Change, Resource } from '../../core/resource.js';
 import { SCOPES } from '../../providers/google/auth/index.js';
 import { toGtmPayload } from '../../providers/google/gtm/mapping.js';
-import type { GtmKind } from '../../providers/google/gtm/client.js';
+import type { GalleryRef, GtmKind } from '../../providers/google/gtm/client.js';
 import { gtmIdField } from '../../providers/google/gtm/client.js';
 import { toGa4Payload } from '../../providers/google/ga4/mapping.js';
 import type { Ga4Kind } from '../../providers/google/ga4/client.js';
@@ -159,6 +159,11 @@ async function execute(result: PlanResult): Promise<void> {
   let state = await readState(statePath);
   const triggerGtmIds = invert(result.triggerGtmIdToLogicalId);
   const folderGtmIds = invert(result.folderGtmIdToLogicalId);
+  // Template key -> galleryTemplateId: the live ones now, the imported ones added below.
+  const templateGalleryIds: Record<string, string> = {};
+  for (const [key, template] of Object.entries(result.templates)) {
+    if (template.galleryTemplateId) templateGalleryIds[key] = template.galleryTemplateId;
+  }
 
   // Enabled first: tags/triggers created below may reference these by name.
   await gtm.enableBuiltInVariables(result.builtInVariablesToEnable);
@@ -183,6 +188,7 @@ async function execute(result: PlanResult): Promise<void> {
 
   const gtmChangesByKind = groupGtm(changes);
   const ga4Changes = changes.filter((c) => resourceOf(c).type.startsWith('ga4.') && !isAccessType(resourceOf(c).type));
+  const templateChanges = changes.filter((c) => resourceOf(c).type === 'gtm.template');
 
   const isDelete = (c: Change): c is Extract<Change, { operation: 'delete' }> => c.operation === 'delete';
   const isUpdate = (c: Change): c is Extract<Change, { operation: 'update' }> => c.operation === 'update';
@@ -196,6 +202,13 @@ async function execute(result: PlanResult): Promise<void> {
       await gtm.delete(kind, change.resource.id, gtmId);
     }
   }
+  // A rename: the same template, tracked under its new key. `plan` refuses any other template update.
+  for (const change of templateChanges.filter(isUpdate)) {
+    const template = result.templates[change.after.id];
+    if (!template || change.movedFrom === undefined) continue;
+    state = recordManaged(forgetManaged(state, gtm.templateStateKey(change.movedFrom)), gtm.templateStateKey(change.after.id), template.templateId);
+    await writeState(statePath, state);
+  }
   for (const change of ga4Changes.filter(isDelete)) {
     const kind = ga4KindOf(change.resource.type);
     const name = result.ga4Names[`${kind}:${change.resource.id}`];
@@ -207,7 +220,10 @@ async function execute(result: PlanResult): Promise<void> {
 
   // Dependency order, tracking new trigger ids so a tag created in the same run can reference them.
   const createsById = new Map(
-    changes.filter(isCreate).filter((c) => c.resource.type.startsWith('gtm.') && !isAccessType(c.resource.type)).map((c) => [`${c.resource.type.split('.')[1]}:${c.resource.id}`, c]),
+    changes
+      .filter(isCreate)
+      .filter((c) => c.resource.type.startsWith('gtm.') && !isAccessType(c.resource.type) && c.resource.type !== 'gtm.template')
+      .map((c) => [`${c.resource.type.split('.')[1]}:${c.resource.id}`, c]),
   );
   // A GTM resource kind that is not a node in the dependency graph would be silently skipped here
   // and `apply` would still report success, which is the worst shape a bug in this tool can take.
@@ -220,6 +236,21 @@ async function execute(result: PlanResult): Promise<void> {
     );
   }
 
+  // Imported before anything in the graph order, so every tag below can resolve its `cvt_` type.
+  // State is written after each import: importing again would create a second template.
+  for (const change of templateChanges.filter(isCreate)) {
+    const key = change.resource.id;
+    const imported = await gtm.importTemplateFromGallery(key, (change.resource.desiredState as { gallery: GalleryRef }).gallery);
+    if (!imported.templateId) throw new Error(`GTM imported template "${key}" but returned no templateId, so it cannot be tracked.`);
+    state = recordManaged(state, gtm.templateStateKey(key), imported.templateId);
+    await writeState(statePath, state);
+    const galleryTemplateId = imported.galleryReference?.galleryTemplateId;
+    if (!galleryTemplateId) {
+      throw new Error(`GTM imported template "${key}" (templateId ${imported.templateId}) but returned no galleryReference.galleryTemplateId, which its tags need.`);
+    }
+    templateGalleryIds[key] = galleryTemplateId;
+  }
+
   for (const node of order) {
     const change = createsById.get(node);
     if (!change) continue;
@@ -228,6 +259,7 @@ async function execute(result: PlanResult): Promise<void> {
       measurementId: result.measurementId,
       triggerGtmIds,
       folderGtmIds,
+      templateGalleryIds,
     });
     const isProtected = (change.resource.desiredState as Record<string, unknown>).protected === true;
     const created = await gtm.create(kind, change.resource.id, payload, isProtected);
@@ -258,11 +290,20 @@ async function execute(result: PlanResult): Promise<void> {
         measurementId: result.measurementId,
         triggerGtmIds,
         folderGtmIds,
+        templateGalleryIds,
       });
       const isProtected = (change.after.desiredState as Record<string, unknown>).protected === true;
       const existingNotes = (change.before.desiredState as Record<string, unknown>).notes as string | undefined;
       await gtm.update(kind, id, gtmId, payload, isProtected, existingNotes);
     }
+  }
+  // After every tag delete and update, so no tag still uses a template when it goes.
+  for (const change of templateChanges.filter(isDelete)) {
+    const template = result.templates[change.resource.id];
+    if (!template) continue;
+    await gtm.deleteTemplate(change.resource.id, template.path);
+    state = forgetManaged(state, gtm.templateStateKey(change.resource.id));
+    await writeState(statePath, state);
   }
   for (const change of ga4Changes.filter(isUpdate)) {
     const kind = ga4KindOf(change.after.type);
@@ -291,7 +332,7 @@ function groupGtm(changes: Change[]): Record<GtmKind, Change[]> {
   const groups: Record<GtmKind, Change[]> = { folder: [], variable: [], trigger: [], tag: [], environment: [] };
   for (const change of changes) {
     const type = resourceOf(change).type;
-    if (!type.startsWith('gtm.') || isAccessType(type)) continue;
+    if (!type.startsWith('gtm.') || isAccessType(type) || type === 'gtm.template') continue;
     groups[type.split('.')[1] as GtmKind].push(change);
   }
   return groups;

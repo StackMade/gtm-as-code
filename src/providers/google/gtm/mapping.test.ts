@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { toGtmPayload, fromGtmPayload, SUPPORTED_GTM_TYPES, TRIGGER_FILTER_OPERATORS } from './mapping.js';
+import { toGtmPayload, fromGtmPayload, fromGtmTemplate, canonicalParameters, SUPPORTED_GTM_TYPES, TRIGGER_FILTER_OPERATORS } from './mapping.js';
 
 test('dataLayerVariable maps to GTM "v" type and back', () => {
   const gtm = toGtmPayload('variable', 'form', { type: 'dataLayerVariable', variableName: 'form' });
@@ -470,7 +470,7 @@ test('every type in SUPPORTED_GTM_TYPES has a payload mapping', () => {
   for (const [kind, types] of Object.entries(SUPPORTED_GTM_TYPES)) {
     for (const type of types) {
       assert.doesNotThrow(
-        () => toGtmPayload(kind as 'variable' | 'trigger' | 'tag', 'x', { type }),
+        () => toGtmPayload(kind as 'variable' | 'trigger' | 'tag', 'x', { type, template: 't' }, { templateGalleryIds: { t: 'K8GSG' } }),
         new RegExp('No GTM payload mapping'),
         `${kind} type "${type}"`,
       );
@@ -518,4 +518,58 @@ test('a bare conversionLinker has no parameters and round-trips to just its type
   const gtm = toGtmPayload('tag', 'linker', { type: 'conversionLinker', trigger: ['All Pages'] });
   assert.equal(gtm.parameter, undefined);
   assert.deepEqual(fromGtmPayload('tag', gtm), { type: 'conversionLinker', trigger: ['All Pages'] });
+});
+
+test('a template tag maps to cvt_<galleryTemplateId> with its parameter list, and back to the template key', () => {
+  const parameter = [{ type: 'template', key: 'command', value: 'default' }];
+  const gtm = toGtmPayload(
+    'tag',
+    'consent default',
+    { type: 'template', template: 'consent-mode', parameter, trigger: ['consent init'] },
+    { templateGalleryIds: { 'consent-mode': 'K8GSG' }, triggerGtmIds: { 'consent init': '7' } },
+  );
+  assert.deepEqual(gtm, { name: 'consent default', type: 'cvt_K8GSG', parameter, firingTriggerId: ['7'] });
+  assert.deepEqual(
+    fromGtmPayload('tag', gtm, { galleryTemplateIdToKey: { K8GSG: 'consent-mode' }, triggerGtmIdToLogicalId: { '7': 'consent init' } }),
+    { type: 'template', template: 'consent-mode', parameter, trigger: ['consent init'] },
+  );
+});
+
+test('a template tag whose template was never imported throws instead of writing a guessed type', () => {
+  assert.throws(
+    () => toGtmPayload('tag', 'x', { type: 'template', template: 'consent-mode', parameter: [] }),
+    /template "consent-mode", which has not been imported/,
+  );
+});
+
+test('a cvt_ tag that matches no managed template is not guessed', () => {
+  assert.throws(() => fromGtmPayload('tag', { name: 'x', type: 'cvt_OTHER' }, { galleryTemplateIdToKey: { K8GSG: 'consent-mode' } }), /No reverse mapping/);
+  assert.throws(() => fromGtmPayload('tag', { name: 'x', type: 'cvt_K8GSG' }), /No reverse mapping/);
+});
+
+test('a live template tag whose parameters GTM reordered compares equal to config', () => {
+  const declared = canonicalParameters([
+    { type: 'template', key: 'command', value: 'default' },
+    { type: 'list', key: 'regions', list: [{ type: 'map', map: [{ type: 'template', key: 'region', value: 'PL' }, { type: 'boolean', key: 'ad_storage', value: true as unknown as string }] }] },
+  ]);
+  const live = {
+    name: 'x',
+    type: 'cvt_K8GSG',
+    parameter: [
+      { type: 'list', key: 'regions', list: [{ type: 'map', map: [{ type: 'boolean', key: 'ad_storage', value: 'true' }, { type: 'template', key: 'region', value: 'PL' }] }] },
+      { type: 'template', key: 'command', value: 'default' },
+    ],
+  };
+  assert.deepEqual(fromGtmPayload('tag', live, { galleryTemplateIdToKey: { K8GSG: 't' } }).parameter, declared);
+});
+
+test('a live gallery template reads back as only where it came from', () => {
+  assert.deepEqual(
+    fromGtmTemplate({
+      templateId: '117',
+      name: 'Consent Mode (Google tags)',
+      galleryReference: { host: 'github.com', owner: 'o', repository: 'r', version: 'abc', galleryTemplateId: 'K8GSG' },
+    }),
+    { gallery: { owner: 'o', repository: 'r', version: 'abc' } },
+  );
 });

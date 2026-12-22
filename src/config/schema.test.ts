@@ -931,3 +931,88 @@ test('access: an unknown section suggests the closest one', () => {
     (error: unknown) => error instanceof ConfigError && /Did you mean[\s\S]*gtm/.test(error.message),
   );
 });
+
+const SHA = '2363063bd8cac24c856273b3e2b4714b0b2587a5';
+const TEMPLATE = `
+  templates:
+    consent-mode:
+      gallery: { owner: gtm-templates-simo-ahava, repository: consent-mode, version: ${SHA} }
+      acknowledgePermissions: true
+`;
+
+test('gallery templates: a template and a tag using it validate, with parameters in canonical order', () => {
+  const config = validate(`
+gtm:${TEMPLATE}
+  triggers:
+    consent init: { type: consentInit }
+  tags:
+    consent default:
+      type: template
+      template: consent-mode
+      parameter:
+        - { type: template, key: wait_for_update, value: 500 }
+        - { type: template, key: command, value: default }
+      trigger: [consent init]
+`);
+  assert.deepEqual(config.gtm.templates['consent-mode'], {
+    gallery: { owner: 'gtm-templates-simo-ahava', repository: 'consent-mode', version: SHA },
+    acknowledgePermissions: true,
+  });
+  assert.equal(config.gtm.tags['consent default'].template, 'consent-mode');
+  assert.deepEqual(config.gtm.tags['consent default'].parameter, [
+    { type: 'template', key: 'command', value: 'default' },
+    { type: 'template', key: 'wait_for_update', value: '500' },
+  ]);
+});
+
+test('gallery templates: config without the block has an empty map', () => {
+  assert.deepEqual(validate('').gtm.templates, {});
+});
+
+for (const [name, entry, pattern] of [
+  ['acknowledgePermissions is missing', `gallery: { owner: o, repository: r, version: ${SHA} }`, /grants it the permissions it declares/],
+  ['acknowledgePermissions is false', `gallery: { owner: o, repository: r, version: ${SHA} }\n      acknowledgePermissions: false`, /acknowledgePermissions: true/],
+  ['version is not a full sha', 'gallery: { owner: o, repository: r, version: v1.2 }\n      acknowledgePermissions: true', /40-character lowercase commit sha/],
+  ['version is an uppercase sha', `gallery: { owner: o, repository: r, version: ${SHA.toUpperCase()} }\n      acknowledgePermissions: true`, /40-character/],
+  ['gallery has an unknown key', `gallery: { owner: o, repository: r, version: ${SHA}, host: github.com }\n      acknowledgePermissions: true`, /host/],
+  ['a .tpl file is given', `file: consent.tpl\n      acknowledgePermissions: true`, /file/],
+] as const) {
+  test(`gallery templates: rejected when ${name}`, () => {
+    assert.throws(
+      () => validate(`\ngtm:\n  templates:\n    t:\n      ${entry}\n`),
+      (error: unknown) => error instanceof ConfigError && pattern.test(error.message),
+    );
+  });
+}
+
+for (const [name, tag, pattern] of [
+  ['template tag without template', '{ type: template, parameter: [] }', /template/],
+  ['template tag without parameter', '{ type: template, template: consent-mode }', /list of GTM parameters/],
+  ['template tag naming an undeclared template', '{ type: template, template: consent-mod, parameter: [] }', /Unknown template[\s\S]*consent-mode/],
+  ['parameter entry without type', '{ type: template, template: consent-mode, parameter: [{ key: command, value: default }] }', /type/],
+  ['parameter entry without key', '{ type: template, template: consent-mode, parameter: [{ type: template, value: default }] }', /key/],
+  ['another tag type with template', '{ type: customImage, url: "https://e.com/p.gif", template: consent-mode }', /Only on a template tag/],
+  ['another tag type with parameter', '{ type: customImage, url: "https://e.com/p.gif", parameter: [] }', /Only on a template tag/],
+] as const) {
+  test(`gallery templates: rejects a ${name}`, () => {
+    assert.throws(
+      () => validate(`\ngtm:${TEMPLATE}  tags:\n    t: ${tag}\n`),
+      (error: unknown) => error instanceof ConfigError && pattern.test(error.message),
+    );
+  });
+}
+
+test('gallery templates: a template key can be renamed with moved:', () => {
+  const config = validate(`
+moved:
+  - { kind: gtm.template, from: consent, to: consent-mode }
+`);
+  assert.deepEqual(config.moved, [{ kind: 'gtm.template', from: 'consent', to: 'consent-mode' }]);
+});
+
+test('gallery templates: two keys for the same gallery repository are rejected', () => {
+  assert.throws(
+    () => validate(`\ngtm:${TEMPLATE}    again:\n      gallery: { owner: gtm-templates-simo-ahava, repository: consent-mode, version: ${SHA} }\n      acknowledgePermissions: true\n`),
+    (error: unknown) => error instanceof ConfigError && /Same gallery template as[\s\S]*gtm\.templates\.consent-mode/.test(error.message),
+  );
+});

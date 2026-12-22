@@ -158,7 +158,7 @@ in 0.4.
 
 Before this milestone the tool covered one variable type, one trigger type and two tag types, so
 most real containers could not be expressed at all. Items were ordered by how many containers each
-unlocks. Two stay open and are marked below: gallery tags and custom templates.
+unlocks. One stays open and is marked below: custom templates from a `.tpl` file.
 
 - Built-in variables — **done**. The click/page/form/error/history/debug set, and since 2026-12-22
   scroll depth, element visibility and video (`gtm.builtInVariables` in config), enable-only through
@@ -177,9 +177,10 @@ unlocks. Two stay open and are marked below: gallery tags and custom templates.
 - Tag types — **partly done**. Custom HTML, custom image and conversion linker are covered.
   Conversion linker (`gclidw`) was checked against the sandbox on 2026-12-22: its payload has
   `enableCrossDomain`, `linkerDomains` and `enableUrlPassthrough`, no Floodlight ids, contrary to
-  what this item said before. Community-gallery templates are not covered: they need a published
-  gallery template's own parameter schema, which could not be live-verified, so it wasn't guessed
-  at.
+  what this item said before. Community-gallery templates followed: `gtm.templates` imports one
+  by commit sha, tracks it in `.analytics/state.json`, and a `type: template` tag passes GTM's own
+  parameter list through. The import call and the tag's `cvt_<galleryTemplateId>` type were probed
+  against the sandbox on 2026-12-22.
 - Tag firing behavior — **done**. Priority, once-per-event/page/unlimited, scheduling
   (`scheduleStart`/`scheduleEnd`), and tag sequencing (`setupTags`/`teardownTags`, cross-referenced
   and dependency-ordered like `trigger`/`exceptTrigger`). "Once per ever" isn't a GTM firing option —
@@ -197,7 +198,7 @@ unlocks. Two stay open and are marked below: gallery tags and custom templates.
   `firingTriggerId` set to either succeeds and reads back correctly). "Consent Initialization - All
   Pages" is a known third built-in trigger whose numeric id couldn't be confirmed through the API
   this way and isn't guessed at.
-- Custom templates. Managing template code as files in the repo, which is where sandboxed JavaScript
+- Custom templates from a `.tpl` file. Managing template code as files in the repo, which is where sandboxed JavaScript
   belongs anyway. **Blocked, not a skipped-on-purpose gap like conversion linker.** The `templates`
   collection itself works fine (live-verified: `POST .../templates` with a `templateData` string in
   GTM's own `.tpl` export format returns a `templateId`), but attaching a tag to a template failed
