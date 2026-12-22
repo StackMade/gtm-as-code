@@ -22,8 +22,7 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-      # Same npm as the release job. Node 22 bundles npm 10, which rejects a lockfile written by
-      # npm 11+ when typescript-estree's optional @typescript/native peer is unmet.
+      # Same npm as the release job, pinned for its bundled security fixes (bumped monthly).
       - run: npm install -g npm@12.2.3
       - run: npm ci
       - run: npm run build
