@@ -276,3 +276,35 @@ test('a tag switched to another template is updated before the old template is d
     assert.deepEqual(readStateFile(dir), { 'google:gtm.template:2:other': '118' });
   }, { state });
 });
+
+test('a moved: rename is written before a tag created in the same apply that references the new name', async (t) => {
+  const live: Live = { triggers: [{ triggerId: '30', name: 'old', type: 'pageview', notes: buildOwnershipNotes('old') }] };
+  const gtm = {
+    triggers: { new: { type: 'pageview' } },
+    tags: { pixel: { type: 'customHtml', html: '<script></script>', trigger: ['new'], consent: { status: 'notNeeded' } } },
+  };
+  await withProject(t, gtm, live, async ({ opts, calls }) => {
+    await apply(opts);
+    const writes = calls.filter((c) => (c.method === 'PUT' || c.method === 'POST') && !c.url.endsWith(':sync')).map((c) => `${c.method} ${c.url.replace(WS, '')}`);
+    assert.deepEqual(writes, ['PUT /triggers/30', 'POST /tags']);
+    const tag = calls.find((c) => c.method === 'POST' && c.url === `${WS}/tags`)!.data as { firingTriggerId: string[] };
+    assert.deepEqual(tag.firingTriggerId, ['30']);
+  }, { moved: [{ kind: 'gtm.trigger', from: 'old', to: 'new' }] });
+});
+
+test('one key can own a template instance in each workspace: import adds its id, read matches any, delete removes only its own', async (t) => {
+  // Another workspace already imported this key as template 90; this workspace has none yet.
+  await withProject(t, { templates: TEMPLATES }, {}, async ({ opts, dir }) => {
+    await apply(opts);
+    assert.equal(readStateFile(dir)[STATE_KEY], '90 117');
+  }, { state: { [STATE_KEY]: '90' } });
+
+  await withProject(t, { templates: TEMPLATES }, { templates: [liveTemplate('117')] }, async ({ opts }) => {
+    assert.deepEqual((await plan(opts)).changes, []);
+  }, { state: { [STATE_KEY]: '90 117' } });
+
+  await withProject(t, {}, { templates: [liveTemplate('117')] }, async ({ opts, dir }) => {
+    await apply({ ...opts, allowDestroy: true } as never);
+    assert.equal(readStateFile(dir)[STATE_KEY], '90');
+  }, { state: { [STATE_KEY]: '90 117' } });
+});

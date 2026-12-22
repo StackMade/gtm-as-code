@@ -206,7 +206,8 @@ async function execute(result: PlanResult): Promise<void> {
   for (const change of templateChanges.filter(isUpdate)) {
     const template = result.templates[change.after.id];
     if (!template || change.movedFrom === undefined) continue;
-    state = recordManaged(forgetManaged(state, gtm.templateStateKey(change.movedFrom)), gtm.templateStateKey(change.after.id), template.templateId);
+    const ids = state.resources[gtm.templateStateKey(change.movedFrom)] ?? template.templateId;
+    state = recordManaged(forgetManaged(state, gtm.templateStateKey(change.movedFrom)), gtm.templateStateKey(change.after.id), ids);
     await writeState(statePath, state);
   }
   for (const change of ga4Changes.filter(isDelete)) {
@@ -218,12 +219,29 @@ async function execute(result: PlanResult): Promise<void> {
     await writeState(statePath, state);
   }
 
+  const updateGtm = async (kind: GtmKind, change: Extract<Change, { operation: 'update' }>): Promise<void> => {
+    const id = change.after.id;
+    const gtmId = result.gtmIds[`${kind}:${id}`];
+    if (!gtmId) return;
+    const payload = toGtmPayload(kind, id, change.after.desiredState as Record<string, unknown>, {
+      measurementId: result.measurementId,
+      triggerGtmIds,
+      folderGtmIds,
+      templateGalleryIds,
+    });
+    const isProtected = (change.after.desiredState as Record<string, unknown>).protected === true;
+    const existingNotes = (change.before.desiredState as Record<string, unknown>).notes as string | undefined;
+    await gtm.update(kind, id, gtmId, payload, isProtected, existingNotes);
+  };
+
   // Dependency order, tracking new trigger ids so a tag created in the same run can reference them.
-  const createsById = new Map(
+  // Renames (`moved:`) run in this order too: a tag created here may reference a variable by its new
+  // name, which GTM only knows once the rename is written.
+  const createsById = new Map<string, Change>(
     changes
-      .filter(isCreate)
-      .filter((c) => c.resource.type.startsWith('gtm.') && !isAccessType(c.resource.type) && c.resource.type !== 'gtm.template')
-      .map((c) => [`${c.resource.type.split('.')[1]}:${c.resource.id}`, c]),
+      .filter((c) => isCreate(c) || (isUpdate(c) && c.movedFrom !== undefined))
+      .filter((c) => resourceOf(c).type.startsWith('gtm.') && !isAccessType(resourceOf(c).type) && resourceOf(c).type !== 'gtm.template')
+      .map((c) => [`${resourceOf(c).type.split('.')[1]}:${resourceOf(c).id}`, c]),
   );
   // A GTM resource kind that is not a node in the dependency graph would be silently skipped here
   // and `apply` would still report success, which is the worst shape a bug in this tool can take.
@@ -242,7 +260,7 @@ async function execute(result: PlanResult): Promise<void> {
     const key = change.resource.id;
     const imported = await gtm.importTemplateFromGallery(key, (change.resource.desiredState as { gallery: GalleryRef }).gallery);
     if (!imported.templateId) throw new Error(`GTM imported template "${key}" but returned no templateId, so it cannot be tracked.`);
-    state = recordManaged(state, gtm.templateStateKey(key), imported.templateId);
+    state = gtm.withTemplateId(state, key, imported.templateId);
     await writeState(statePath, state);
     const galleryTemplateId = imported.galleryReference?.galleryTemplateId;
     if (!galleryTemplateId) {
@@ -254,6 +272,11 @@ async function execute(result: PlanResult): Promise<void> {
   for (const node of order) {
     const change = createsById.get(node);
     if (!change) continue;
+    if (isUpdate(change)) {
+      await updateGtm(change.after.type.split('.')[1] as GtmKind, change);
+      continue;
+    }
+    if (!isCreate(change)) continue;
     const kind = change.resource.type.split('.')[1] as GtmKind;
     const payload = toGtmPayload(kind, change.resource.id, change.resource.desiredState as Record<string, unknown>, {
       measurementId: result.measurementId,
@@ -283,18 +306,7 @@ async function execute(result: PlanResult): Promise<void> {
 
   for (const kind of GTM_KIND_ORDER) {
     for (const change of gtmChangesByKind[kind].filter(isUpdate)) {
-      const id = change.after.id;
-      const gtmId = result.gtmIds[`${kind}:${id}`];
-      if (!gtmId) continue;
-      const payload = toGtmPayload(kind, id, change.after.desiredState as Record<string, unknown>, {
-        measurementId: result.measurementId,
-        triggerGtmIds,
-        folderGtmIds,
-        templateGalleryIds,
-      });
-      const isProtected = (change.after.desiredState as Record<string, unknown>).protected === true;
-      const existingNotes = (change.before.desiredState as Record<string, unknown>).notes as string | undefined;
-      await gtm.update(kind, id, gtmId, payload, isProtected, existingNotes);
+      if (change.movedFrom === undefined) await updateGtm(kind, change);
     }
   }
   // After every tag delete and update, so no tag still uses a template when it goes.
@@ -302,7 +314,7 @@ async function execute(result: PlanResult): Promise<void> {
     const template = result.templates[change.resource.id];
     if (!template) continue;
     await gtm.deleteTemplate(change.resource.id, template.path);
-    state = forgetManaged(state, gtm.templateStateKey(change.resource.id));
+    state = gtm.withoutTemplateId(state, change.resource.id, template.templateId);
     await writeState(statePath, state);
   }
   for (const change of ga4Changes.filter(isUpdate)) {

@@ -321,6 +321,9 @@ How templates are tracked:
 - A template has no `notes` field to carry an ownership stamp, so `apply` records each one it imports
   in `.analytics/state.json`, by GTM's `templateId`. Only templates recorded there are ever matched or
   deleted. A template added in the GTM UI is left alone, and so is a tag built from it.
+- Each workspace imports its own instance of a template, so with two workspaces in one container
+  (for example one per environment) a key records several ids, separated by spaces. Deleting the
+  template in one workspace removes only that workspace's id.
 - If the recorded template no longer exists in the container, `plan` shows it as a create.
 - Removing a template from config deletes it, after the tags that used it are deleted or changed.
 - Each gallery repository can be declared under one key only.

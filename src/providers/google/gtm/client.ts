@@ -1,6 +1,6 @@
 import type { AuthClient } from 'google-auth-library';
 import type { Resource } from '../../../core/resource.js';
-import { findManagedId, stateKey, type StateFile } from '../../../core/state.js';
+import { forgetManaged, recordManaged, stateKey, type StateFile } from '../../../core/state.js';
 import { GtmApiError, extractApiStatus } from './errors.js';
 import { buildOwnershipNotes, extractUserNotes, parseOwnershipNotes } from './ownership.js';
 
@@ -232,6 +232,28 @@ export class GtmClient {
     return stateKey('google', 'gtm.template', this.ref.containerId, key);
   }
 
+  /**
+   * The templateIds recorded for a key, space-separated in its state value. Two workspaces of one
+   * container each import their own instance of a template, so one key can own several ids.
+   */
+  templateIdsOf(state: StateFile, key: string): string[] {
+    return (state.resources[this.templateStateKey(key)] ?? '').split(' ').filter(Boolean);
+  }
+
+  /** Adds a templateId to a key's state value, keeping the ids other workspaces imported. */
+  withTemplateId(state: StateFile, key: string, templateId: string): StateFile {
+    const ids = this.templateIdsOf(state, key).filter((id) => id !== templateId);
+    return recordManaged(state, this.templateStateKey(key), [...ids, templateId].join(' '));
+  }
+
+  /** Removes one templateId; the key is forgotten once no workspace holds an instance. */
+  // shortcut: an id deleted in another workspace's UI stays recorded, which is harmless; prune it if state grows.
+  withoutTemplateId(state: StateFile, key: string, templateId: string): StateFile {
+    const ids = this.templateIdsOf(state, key).filter((id) => id !== templateId);
+    const stateKeyForKey = this.templateStateKey(key);
+    return ids.length > 0 ? recordManaged(state, stateKeyForKey, ids.join(' ')) : forgetManaged(state, stateKeyForKey);
+  }
+
   /** Every template in the workspace, paged to the end. */
   async listTemplates(): Promise<GtmTemplate[]> {
     const templates: GtmTemplate[] = [];
@@ -260,8 +282,12 @@ export class GtmClient {
     const resources: Resource[] = [];
     for (const template of await this.listTemplates()) {
       if (!template.templateId) continue;
-      const key = findManagedId(state, 'google', 'gtm.template', this.ref.containerId, template.templateId);
-      if (key === null) continue;
+      const prefix = this.templateStateKey('');
+      const owner = Object.entries(state.resources).find(
+        ([stateEntry, ids]) => stateEntry.startsWith(prefix) && ids.split(' ').includes(template.templateId!),
+      );
+      if (!owner) continue;
+      const key = owner[0].slice(prefix.length);
       resources.push({ id: key, type: 'gtm.template', provider: 'google', desiredState: template });
     }
     return resources;
