@@ -186,12 +186,15 @@ function resolveTagTriggerIds(desiredState: Record<string, unknown>, context: Ma
 }
 
 /** Recovers a tag's `trigger`/`exceptTrigger` logical id lists from GTM's `firingTriggerId`/`blockingTriggerId`. */
-function recoverTagTriggerIds(object: GtmObject, context: ReverseMappingContext): { trigger: string[]; exceptTrigger: string[] } {
+function recoverTagTriggerIds(object: GtmObject, context: ReverseMappingContext): { trigger: string[]; exceptTrigger?: string[] } {
   const recover = (ids: unknown) =>
     ((ids ?? []) as string[])
       .map((gtmId) => context.triggerGtmIdToLogicalId?.[gtmId] ?? BUILT_IN_TRIGGER_IDS[gtmId])
       .filter((id): id is string => Boolean(id));
-  return { trigger: recover(object.firingTriggerId), exceptTrigger: recover(object.blockingTriggerId) };
+  const exceptTrigger = recover(object.blockingTriggerId);
+  // Absent, not [], when there are none: a tag that never declares `exceptTrigger` would otherwise
+  // plan an update on every run (found by the sandbox idempotency check, 2026-12-22).
+  return { trigger: recover(object.firingTriggerId), ...(exceptTrigger.length > 0 ? { exceptTrigger } : {}) };
 }
 
 export function toGtmPayload(
@@ -436,7 +439,9 @@ export interface ReverseMappingContext {
 
 export function fromGtmPayload(kind: GtmKind, object: GtmObject, context: ReverseMappingContext = {}): Record<string, unknown> {
   if (kind === 'folder') {
-    return { name: object.name };
+    // The name is the folder's config key, and a folder has nothing else to declare: `{}`, the
+    // way config writes it. Returning `{ name }` planned an update of every folder on every run.
+    return {};
   }
 
   if (kind === 'environment') {
@@ -578,7 +583,12 @@ function fromGtmPayloadByType(kind: GtmKind, object: GtmObject, context: Reverse
       const value = entry.map.find((p) => p.key === 'parameterValue')?.value;
       if (name !== undefined && value !== undefined) configParameters[name] = value;
     }
-    return { type: 'googleTag', measurementId: param('tagId'), configParameters, ...recoverTagTriggerIds(object, context) };
+    return {
+      type: 'googleTag',
+      measurementId: param('tagId'),
+      ...(Object.keys(configParameters).length > 0 ? { configParameters } : {}),
+      ...recoverTagTriggerIds(object, context),
+    };
   }
 
   throw new Error(`No reverse mapping for ${kind} type "${String(object.type)}"`);

@@ -13,6 +13,12 @@ test('metric defaults measurementUnit to standard when absent', () => {
   assert.equal(ga4.measurementUnit, 'STANDARD');
 });
 
+test('metric sends its scope, which GA4 requires on create', () => {
+  const ga4 = toGa4Payload('metric', 'basket_value', { scope: 'event', parameter: 'basket_value', measurementUnit: 'currency' });
+  assert.deepEqual(ga4, { parameterName: 'basket_value', displayName: 'basket_value', scope: 'EVENT', measurementUnit: 'CURRENCY' });
+  assert.deepEqual(fromGa4Payload('metric', ga4), { scope: 'event', parameter: 'basket_value', measurementUnit: 'currency' });
+});
+
 test('keyEvent maps the resource id to eventName', () => {
   const ga4 = toGa4Payload('keyEvent', 'generate_lead', {});
   assert.deepEqual(ga4, { eventName: 'generate_lead', countingMethod: 'ONCE_PER_EVENT' });

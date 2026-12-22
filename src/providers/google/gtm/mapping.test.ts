@@ -11,7 +11,7 @@ test('dataLayerVariable maps to GTM "v" type and back', () => {
 test('folder maps to a bare GTM object and back', () => {
   const gtm = toGtmPayload('folder', 'consent', {});
   assert.deepEqual(gtm, { name: 'consent' });
-  assert.deepEqual(fromGtmPayload('folder', gtm), { name: 'consent' });
+  assert.deepEqual(fromGtmPayload('folder', gtm), {});
 });
 
 test('a resource with a folder gets parentFolderId resolved from context, and recovered back', () => {
@@ -70,7 +70,6 @@ test('ga4Event tag maps parameters into eventSettingsTable and back', () => {
     measurementId: 'G-TESTTEST',
     parameters: { form: '{{form}}', source: '{{source}}' },
     trigger: ['generate_lead'],
-    exceptTrigger: [],
   });
 });
 
@@ -90,9 +89,7 @@ test('googleTag (GA4 configuration) maps to GTM "googtag" type and back', () => 
   assert.deepEqual(fromGtmPayload('tag', gtm), {
     type: 'googleTag',
     measurementId: 'G-TESTTEST',
-    configParameters: {},
     trigger: [],
-    exceptTrigger: [],
   });
 });
 
@@ -114,7 +111,6 @@ test('googleTag maps configParameters into configSettingsTable and back', () => 
     measurementId: 'G-TESTTEST',
     configParameters: { send_page_view: 'false' },
     trigger: [],
-    exceptTrigger: [],
   });
 });
 
@@ -129,9 +125,7 @@ test('googleTag maps trigger into firingTriggerId and back', () => {
   assert.deepEqual(fromGtmPayload('tag', gtm, { triggerGtmIdToLogicalId: { '3': 'all_pages' } }), {
     type: 'googleTag',
     measurementId: 'G-TESTTEST',
-    configParameters: {},
     trigger: ['all_pages'],
-    exceptTrigger: [],
   });
 });
 
@@ -147,7 +141,6 @@ test('googleTag maps exceptTrigger into blockingTriggerId and back', () => {
   assert.deepEqual(fromGtmPayload('tag', gtm, { triggerGtmIdToLogicalId: { '9': 'debug_mode' } }), {
     type: 'googleTag',
     measurementId: 'G-TESTTEST',
-    configParameters: {},
     trigger: [],
     exceptTrigger: ['debug_mode'],
   });
@@ -377,7 +370,6 @@ test('customHtml tag maps to GTM "html" type and back', () => {
     type: 'customHtml',
     html: '<script>1</script>',
     trigger: [],
-    exceptTrigger: [],
   });
 });
 
@@ -392,7 +384,6 @@ test('customImage tag maps to GTM "img" type and back', () => {
     type: 'customImage',
     url: 'https://example.com/p.gif',
     trigger: [],
-    exceptTrigger: [],
   });
 });
 
@@ -417,7 +408,6 @@ test('tag firing behavior (priority, firingOption, schedule, setup/teardown) rou
     type: 'customHtml',
     html: '<script>1</script>',
     trigger: [],
-    exceptTrigger: [],
     priority: 5,
     firingOption: 'oncePerEvent',
     scheduleStart: '1700000000000',
@@ -447,7 +437,6 @@ test('tag consent (needed, with types) round-trips', () => {
     type: 'customHtml',
     html: '<script>1</script>',
     trigger: [],
-    exceptTrigger: [],
     consent: { status: 'needed', types: ['ad_storage', 'analytics_storage'] },
   });
 });
@@ -503,4 +492,12 @@ test('a live condition with no arg1 value comes back as an empty value', () => {
     type: 'click',
     filter: [{ variable: '{{Click URL}}', operator: 'equals', value: '' }],
   });
+});
+
+test('a folder and a tag with no exceptTrigger or configParameters round-trip to what config declares', async () => {
+  const { deepEqual } = await import('../../../core/diff.js');
+  assert.ok(deepEqual(fromGtmPayload('folder', toGtmPayload('folder', 'consent', {})), {}));
+  const tag = { type: 'googleTag', measurementId: 'G-TESTTEST', trigger: ['all_pages'] };
+  const gtm = toGtmPayload('tag', 'ga4_config', tag, { triggerGtmIds: { all_pages: '3' } });
+  assert.ok(deepEqual(fromGtmPayload('tag', gtm, { triggerGtmIdToLogicalId: { '3': 'all_pages' } }), tag));
 });

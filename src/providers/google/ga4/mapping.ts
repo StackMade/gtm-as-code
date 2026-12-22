@@ -29,6 +29,8 @@ export function toGa4Payload(kind: Ga4Kind, resourceId: string, desiredState: Re
     return {
       parameterName: String(desiredState.parameter),
       displayName: resourceId,
+      // Required on create: without it GA4 answers 400 INVALID_ARGUMENT (sandbox, 2026-12-22).
+      scope: String(desiredState.scope).toUpperCase(),
       measurementUnit: String(desiredState.measurementUnit ?? 'standard').toUpperCase(),
     };
   }

@@ -1242,10 +1242,14 @@ function validateMetrics(
     checkUnknownKeys(parsed, def, METRIC_KEYS, itemPath);
     const scope = requireEnum(parsed, def.scope, SCOPES, [...itemPath, 'scope']);
     const parameter = requireString(parsed, def.parameter, [...itemPath, 'parameter']);
-    const measurementUnit =
+    // GA4 always reports a unit and reports it upper-case; `fromGa4Payload` lower-cases it. Normalized
+    // the same way here, defaulting to GA4's own default, or a metric that leaves the unit out, or
+    // writes it as `STANDARD`, plans an update on every run (sandbox idempotency check, 2026-12-22).
+    const measurementUnit = (
       def.measurementUnit !== undefined
         ? requireString(parsed, def.measurementUnit, [...itemPath, 'measurementUnit'])
-        : undefined;
+        : 'standard'
+    ).toLowerCase();
     const isProtected = def.protected !== undefined ? requireBoolean(parsed, def.protected, [...itemPath, 'protected']) : undefined;
     result[name] = { scope, parameter, measurementUnit, ...(isProtected !== undefined ? { protected: isProtected } : {}) };
   }

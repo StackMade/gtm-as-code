@@ -34,7 +34,6 @@ test('parses a normal export and resolves a tag firing trigger back to a logical
       measurementId: undefined,
       parameters: {},
       trigger: ['generate_lead'],
-      exceptTrigger: [],
     },
   });
 });
@@ -53,7 +52,7 @@ test('a variable resolves parentFolderId back to its logical folder', () => {
   assert.equal(container.folder.length, 1);
 
   const resources = resourcesFromExport(container);
-  assert.deepEqual(resources.folders, { consent: { name: 'Consent' } });
+  assert.deepEqual(resources.folders, { consent: {} });
   assert.deepEqual(resources.variables, { form: { type: 'dataLayerVariable', variableName: 'form', folder: 'consent' } });
 });
 
