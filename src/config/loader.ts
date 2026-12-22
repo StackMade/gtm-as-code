@@ -172,7 +172,7 @@ function resolveExtends(parsed: ParsedConfig, visited: Set<string>, root: string
 
 /** The only paths an `environments:` entry may set. Everything else is shared across environments,
  *  which is the point of the block: one tracking plan, several places to apply it. */
-const ENVIRONMENT_OVERRIDABLE_PATHS: string[][] = [
+export const ENVIRONMENT_OVERRIDABLE_PATHS: string[][] = [
   ['google', 'gtm', 'accountId'],
   ['google', 'gtm', 'containerId'],
   ['google', 'gtm', 'workspace'],

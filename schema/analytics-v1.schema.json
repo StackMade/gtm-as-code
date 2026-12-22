@@ -1,0 +1,1146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cdn.jsdelivr.net/npm/@stackmade/gtm-as-code@0/schema/analytics-v1.schema.json",
+  "title": "gtm-as-code analytics.yaml (version 1)",
+  "description": "Config file for @stackmade/gtm-as-code. Checks the file as written, before extends:, --env and ${VAR} interpolation are resolved, so cross-references and merged entries are only checked by `gtm-code validate`.",
+  "type": "object",
+  "required": ["version", "project"],
+  "properties": {
+    "version": {
+      "description": "Config format version. Only 1 is accepted.",
+      "const": 1
+    },
+    "project": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "google": {
+      "type": "object",
+      "properties": {
+        "gtm": {
+          "type": "object",
+          "properties": {
+            "accountId": {
+              "$ref": "#/$defs/numericId"
+            },
+            "containerId": {
+              "$ref": "#/$defs/numericId"
+            },
+            "workspace": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "ga4": {
+          "type": "object",
+          "properties": {
+            "propertyId": {
+              "$ref": "#/$defs/numericId"
+            },
+            "measurementId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "extends": {
+      "description": "Path, or list of paths, to YAML files whose events, gtm.{variables,triggers,tags,folders} and ga4.{dimensions,metrics,keyEvents} entries are merged in.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "environments": {
+      "description": "Named overrides, picked with --env <name>. Once present, --env is required.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/environmentOverride"
+      }
+    },
+    "events": {
+      "type": ["object", "null"],
+      "additionalProperties": {
+        "$ref": "#/$defs/event"
+      },
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+        "maxLength": 40
+      }
+    },
+    "gtm": {
+      "type": ["object", "null"],
+      "properties": {
+        "variables": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "$ref": "#/$defs/variable"
+          }
+        },
+        "triggers": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "$ref": "#/$defs/trigger"
+          }
+        },
+        "tags": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "$ref": "#/$defs/tag"
+          }
+        },
+        "folders": {
+          "type": ["object", "null"],
+          "description": "Folder names; values are ignored."
+        },
+        "builtInVariables": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "string",
+            "enum": [
+              "Page URL",
+              "Page Hostname",
+              "Page Path",
+              "Referrer",
+              "Event",
+              "Container ID",
+              "Container Version",
+              "Debug Mode",
+              "Random Number",
+              "HTML ID",
+              "Environment Name",
+              "Click Element",
+              "Click Classes",
+              "Click ID",
+              "Click Target",
+              "Click URL",
+              "Click Text",
+              "Form Element",
+              "Form Classes",
+              "Form ID",
+              "Form Target",
+              "Form URL",
+              "Error Message",
+              "Error URL",
+              "Error Line",
+              "History Source",
+              "New History Fragment",
+              "Old History Fragment",
+              "New History State",
+              "Old History State",
+              "New History URL",
+              "Old History URL",
+              "Page Hash"
+            ]
+          }
+        },
+        "environments": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "$ref": "#/$defs/gtmEnvironment"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ga4": {
+      "type": ["object", "null"],
+      "properties": {
+        "dimensions": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "$ref": "#/$defs/dimension"
+          }
+        },
+        "metrics": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "$ref": "#/$defs/metric"
+          }
+        },
+        "keyEvents": {
+          "type": ["object", "null"]
+        },
+        "streamWebsiteUrl": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dataRetention": {
+          "type": "string",
+          "enum": [
+            "TWO_MONTHS",
+            "FOURTEEN_MONTHS",
+            "TWENTY_SIX_MONTHS",
+            "THIRTY_EIGHT_MONTHS",
+            "FIFTY_MONTHS"
+          ]
+        },
+        "googleSignals": {
+          "type": "string",
+          "enum": ["GOOGLE_SIGNALS_ENABLED", "GOOGLE_SIGNALS_DISABLED"]
+        },
+        "attributionSettings": {
+          "type": "object",
+          "properties": {
+            "reportingAttributionModel": {
+              "type": "string",
+              "minLength": 1
+            },
+            "acquisitionConversionEventLookbackWindow": {
+              "type": "string",
+              "minLength": 1
+            },
+            "otherConversionEventLookbackWindow": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "enhancedMeasurement": {
+          "type": "object",
+          "properties": {
+            "scrollsEnabled": {
+              "type": "boolean"
+            },
+            "outboundClicksEnabled": {
+              "type": "boolean"
+            },
+            "siteSearchEnabled": {
+              "type": "boolean"
+            },
+            "videoEngagementEnabled": {
+              "type": "boolean"
+            },
+            "fileDownloadsEnabled": {
+              "type": "boolean"
+            },
+            "formInteractionsEnabled": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "audiences": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "$ref": "#/$defs/audience"
+          }
+        },
+        "eventCreateRules": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "$ref": "#/$defs/eventCreateRule"
+          }
+        },
+        "eventEditRules": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "$ref": "#/$defs/eventEditRule"
+          }
+        },
+        "calculatedMetrics": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "$ref": "#/$defs/calculatedMetric"
+          }
+        },
+        "channelGroups": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "$ref": "#/$defs/channelGroup"
+          }
+        },
+        "measurementProtocolSecrets": {
+          "type": ["object", "null"]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "if": {
+    "not": {
+      "required": ["environments"]
+    }
+  },
+  "then": {
+    "required": ["google"],
+    "properties": {
+      "google": {
+        "required": ["gtm", "ga4"],
+        "properties": {
+          "gtm": {
+            "required": ["accountId", "containerId"]
+          },
+          "ga4": {
+            "required": ["propertyId"]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "numericId": {
+      "description": "Digits only, as Google issues them, or a ${VAR} reference that resolves to one.",
+      "type": "string",
+      "pattern": "^(?:\\d|\\$\\{[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\\})+$"
+    },
+    "environmentOverride": {
+      "type": "object",
+      "properties": {
+        "google": {
+          "type": "object",
+          "properties": {
+            "gtm": {
+              "type": "object",
+              "properties": {
+                "accountId": {
+                  "$ref": "#/$defs/numericId"
+                },
+                "containerId": {
+                  "$ref": "#/$defs/numericId"
+                },
+                "workspace": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false,
+              "minProperties": 1
+            },
+            "ga4": {
+              "type": "object",
+              "properties": {
+                "propertyId": {
+                  "$ref": "#/$defs/numericId"
+                },
+                "measurementId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false,
+              "minProperties": 1
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "ga4": {
+          "type": "object",
+          "properties": {
+            "streamWebsiteUrl": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "consent": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["needed", "notNeeded"]
+        },
+        "types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "required": ["status"],
+        "properties": {
+          "status": {
+            "const": "needed"
+          }
+        }
+      },
+      "then": {
+        "required": ["types"],
+        "properties": {
+          "types": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": ["types"]
+        }
+      }
+    },
+    "eventParameter": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["string", "number", "boolean", "items"]
+        },
+        "dimension": {
+          "type": "boolean"
+        },
+        "optional": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "const": "items"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "dimension": {
+            "const": false
+          }
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "keyEvent": {
+          "type": "boolean"
+        },
+        "parameters": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "$ref": "#/$defs/eventParameter"
+          },
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+            "maxLength": 40
+          },
+          "maxProperties": 25
+        },
+        "consent": {
+          "$ref": "#/$defs/consent"
+        }
+      },
+      "additionalProperties": false
+    },
+    "variable": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "dataLayerVariable",
+            "constant",
+            "customJavaScript",
+            "lookupTable",
+            "regexTable",
+            "url",
+            "cookie",
+            "domElement",
+            "javascriptVariable",
+            "autoEventVariable",
+            "googleTagSettings"
+          ]
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1
+        },
+        "protected": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "trigger": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "pageview",
+            "domReady",
+            "windowLoaded",
+            "click",
+            "linkClick",
+            "formSubmission",
+            "scrollDepth",
+            "historyChange",
+            "jsError",
+            "consentInit",
+            "elementVisibility",
+            "timer",
+            "triggerGroup",
+            "customEvent"
+          ]
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1
+        },
+        "protected": {
+          "type": "boolean"
+        },
+        "filter": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/triggerFilterCondition"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "triggerFilterCondition": {
+      "type": "object",
+      "required": ["variable", "operator", "value"],
+      "properties": {
+        "variable": {
+          "type": "string",
+          "pattern": "^\\{\\{[^{}]+\\}\\}$"
+        },
+        "operator": {
+          "type": "string",
+          "enum": [
+            "equals",
+            "contains",
+            "startsWith",
+            "endsWith",
+            "matchesRegex",
+            "matchesCssSelector",
+            "greaterThan",
+            "greaterOrEquals",
+            "lessThan",
+            "lessOrEquals"
+          ]
+        },
+        "value": {
+          "type": ["string", "number"]
+        },
+        "negate": {
+          "type": "boolean"
+        },
+        "ignoreCase": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "required": ["ignoreCase"],
+        "properties": {
+          "ignoreCase": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "operator": {
+            "const": "matchesRegex"
+          }
+        }
+      }
+    },
+    "tag": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["customHtml", "customImage", "ga4Event", "googleTag"]
+        },
+        "trigger": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exceptTrigger": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "setupTags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "teardownTags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1
+        },
+        "protected": {
+          "type": "boolean"
+        },
+        "consent": {
+          "$ref": "#/$defs/consent"
+        }
+      },
+      "additionalProperties": true,
+      "if": {
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "enum": ["ga4Event", "googleTag"]
+          }
+        }
+      },
+      "then": {
+        "required": ["consent"]
+      }
+    },
+    "gtmEnvironment": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enableDebug": {
+          "type": "boolean"
+        },
+        "protected": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "dimension": {
+      "type": "object",
+      "required": ["scope", "parameter"],
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": ["event", "user"]
+        },
+        "parameter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "protected": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "metric": {
+      "type": "object",
+      "required": ["scope", "parameter"],
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": ["event", "user"]
+        },
+        "parameter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "measurementUnit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "protected": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "audience": {
+      "type": "object",
+      "required": ["description", "membershipDurationDays", "filterClauses"],
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "membershipDurationDays": {
+          "type": "number"
+        },
+        "eventTrigger": {
+          "type": "object",
+          "required": ["eventName", "logCondition"],
+          "properties": {
+            "eventName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "logCondition": {
+              "type": "string",
+              "enum": ["AUDIENCE_JOINED", "AUDIENCE_MEMBERSHIP_RENEWED"]
+            }
+          },
+          "additionalProperties": false
+        },
+        "exclusionDurationMode": {
+          "type": "string",
+          "enum": ["EXCLUDE_TEMPORARILY", "EXCLUDE_PERMANENTLY"]
+        },
+        "filterClauses": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/audienceFilterClause"
+          }
+        },
+        "protected": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "audienceFilterClause": {
+      "type": "object",
+      "required": ["clauseType", "scope", "filter"],
+      "properties": {
+        "clauseType": {
+          "type": "string",
+          "enum": ["INCLUDE", "EXCLUDE"]
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "AUDIENCE_FILTER_SCOPE_WITHIN_SAME_EVENT",
+            "AUDIENCE_FILTER_SCOPE_WITHIN_SAME_SESSION",
+            "AUDIENCE_FILTER_SCOPE_ACROSS_ALL_SESSIONS"
+          ]
+        },
+        "filter": {
+          "$ref": "#/$defs/audienceFilterExpression"
+        }
+      },
+      "additionalProperties": false
+    },
+    "audienceFilterExpression": {
+      "type": "object",
+      "properties": {
+        "and": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/audienceFilterExpression"
+          }
+        },
+        "or": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/audienceFilterExpression"
+          }
+        },
+        "not": {
+          "$ref": "#/$defs/audienceFilterExpression"
+        },
+        "dimensionOrMetric": {
+          "$ref": "#/$defs/audienceDimensionOrMetricFilter"
+        },
+        "event": {
+          "$ref": "#/$defs/audienceEventFilter"
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1
+    },
+    "audienceDimensionOrMetricFilter": {
+      "type": "object",
+      "required": ["fieldName"],
+      "properties": {
+        "fieldName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "atAnyPointInTime": {
+          "type": "boolean"
+        },
+        "inAnyNDayPeriod": {
+          "type": "number"
+        },
+        "string": {
+          "type": "object",
+          "required": ["matchType", "value"],
+          "properties": {
+            "matchType": {
+              "type": "string",
+              "enum": ["EXACT", "BEGINS_WITH", "ENDS_WITH", "CONTAINS", "FULL_REGEXP"]
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "caseSensitive": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "inList": {
+          "type": "object",
+          "required": ["values"],
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "caseSensitive": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "numeric": {
+          "type": "object",
+          "required": ["operation", "value"],
+          "properties": {
+            "operation": {
+              "type": "string",
+              "enum": ["EQUAL", "LESS_THAN", "GREATER_THAN"]
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "between": {
+          "type": "object",
+          "required": ["from", "to"],
+          "properties": {
+            "from": {
+              "type": "number"
+            },
+            "to": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": ["string"]
+        },
+        {
+          "required": ["inList"]
+        },
+        {
+          "required": ["numeric"]
+        },
+        {
+          "required": ["between"]
+        }
+      ]
+    },
+    "audienceEventFilter": {
+      "type": "object",
+      "required": ["eventName"],
+      "properties": {
+        "eventName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parameterFilter": {
+          "$ref": "#/$defs/audienceFilterExpression"
+        }
+      },
+      "additionalProperties": false
+    },
+    "matchingCondition": {
+      "type": "object",
+      "required": ["field", "comparisonType", "value"],
+      "properties": {
+        "field": {
+          "type": "string",
+          "minLength": 1
+        },
+        "comparisonType": {
+          "type": "string",
+          "enum": [
+            "EQUALS",
+            "EQUALS_CASE_INSENSITIVE",
+            "CONTAINS",
+            "CONTAINS_CASE_INSENSITIVE",
+            "STARTS_WITH",
+            "STARTS_WITH_CASE_INSENSITIVE",
+            "ENDS_WITH",
+            "ENDS_WITH_CASE_INSENSITIVE",
+            "GREATER_THAN",
+            "GREATER_THAN_OR_EQUAL",
+            "LESS_THAN",
+            "LESS_THAN_OR_EQUAL",
+            "REGULAR_EXPRESSION",
+            "REGULAR_EXPRESSION_CASE_INSENSITIVE"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "negated": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "parameterMutation": {
+      "type": "object",
+      "required": ["parameter", "parameterValue"],
+      "properties": {
+        "parameter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parameterValue": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "eventCreateRule": {
+      "type": "object",
+      "required": ["eventConditions"],
+      "properties": {
+        "eventConditions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/matchingCondition"
+          }
+        },
+        "sourceCopyParameters": {
+          "type": "boolean"
+        },
+        "parameterMutations": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/parameterMutation"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "eventEditRule": {
+      "type": "object",
+      "required": ["eventConditions", "parameterMutations"],
+      "properties": {
+        "eventConditions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/matchingCondition"
+          }
+        },
+        "parameterMutations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/parameterMutation"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "calculatedMetric": {
+      "type": "object",
+      "required": ["displayName", "metricUnit", "formula"],
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metricUnit": {
+          "type": "string",
+          "enum": [
+            "STANDARD",
+            "CURRENCY",
+            "FEET",
+            "MILES",
+            "METERS",
+            "KILOMETERS",
+            "MILLISECONDS",
+            "SECONDS",
+            "MINUTES",
+            "HOURS"
+          ]
+        },
+        "formula": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "channelGroup": {
+      "type": "object",
+      "required": ["groupingRule"],
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "groupingRule": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/groupingRule"
+          }
+        },
+        "primary": {
+          "type": "boolean"
+        },
+        "protected": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "groupingRule": {
+      "type": "object",
+      "required": ["displayName", "expression"],
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expression": {
+          "$ref": "#/$defs/channelGroupFilterExpression"
+        }
+      },
+      "additionalProperties": false
+    },
+    "channelGroupFilterExpression": {
+      "type": "object",
+      "properties": {
+        "and": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/channelGroupFilterExpression"
+          }
+        },
+        "or": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/channelGroupFilterExpression"
+          }
+        },
+        "not": {
+          "$ref": "#/$defs/channelGroupFilterExpression"
+        },
+        "filter": {
+          "$ref": "#/$defs/channelGroupFilter"
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1
+    },
+    "channelGroupFilter": {
+      "type": "object",
+      "required": ["fieldName"],
+      "properties": {
+        "fieldName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "string": {
+          "type": "object",
+          "required": ["matchType", "value"],
+          "properties": {
+            "matchType": {
+              "type": "string",
+              "enum": [
+                "EXACT",
+                "BEGINS_WITH",
+                "ENDS_WITH",
+                "CONTAINS",
+                "FULL_REGEXP",
+                "PARTIAL_REGEXP"
+              ]
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "inList": {
+          "type": "object",
+          "required": ["values"],
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": ["string"]
+        },
+        {
+          "required": ["inList"]
+        }
+      ]
+    }
+  }
+}

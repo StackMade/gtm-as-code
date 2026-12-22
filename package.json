@@ -13,7 +13,8 @@
   "files": [
     "dist",
     "!dist/**/*.test.*",
-    "packs"
+    "packs",
+    "schema"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",

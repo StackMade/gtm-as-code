@@ -259,14 +259,21 @@ export interface AnalyticsConfig {
 
 type Json = Record<string, unknown>;
 
-const TOP_LEVEL_KEYS = ['version', 'project', 'google', 'events', 'gtm', 'ga4'];
-const EVENT_KEYS = ['description', 'keyEvent', 'parameters', 'consent'];
-const PARAMETER_KEYS = ['type', 'dimension', 'optional'];
-const PARAMETER_TYPES = ['string', 'number', 'boolean', 'items'] as const;
-const DIMENSION_KEYS = ['scope', 'parameter', 'protected'];
-const METRIC_KEYS = ['scope', 'parameter', 'measurementUnit', 'protected'];
-const SCOPES = ['event', 'user'] as const;
-const GA4_TOP_LEVEL_KEYS = [
+export const TOP_LEVEL_KEYS = ['version', 'project', 'google', 'events', 'gtm', 'ga4'];
+export const PROJECT_KEYS = ['name'];
+export const GOOGLE_KEYS = ['gtm', 'ga4'];
+export const GOOGLE_GTM_KEYS = ['accountId', 'containerId', 'workspace'];
+export const GOOGLE_GA4_KEYS = ['propertyId', 'measurementId'];
+export const GTM_TOP_LEVEL_KEYS = ['variables', 'triggers', 'tags', 'folders', 'builtInVariables', 'environments'];
+export const CONSENT_KEYS = ['status', 'types'];
+export const CONSENT_STATUSES = ['needed', 'notNeeded'] as const;
+export const EVENT_KEYS = ['description', 'keyEvent', 'parameters', 'consent'];
+export const PARAMETER_KEYS = ['type', 'dimension', 'optional'];
+export const PARAMETER_TYPES = ['string', 'number', 'boolean', 'items'] as const;
+export const DIMENSION_KEYS = ['scope', 'parameter', 'protected'];
+export const METRIC_KEYS = ['scope', 'parameter', 'measurementUnit', 'protected'];
+export const SCOPES = ['event', 'user'] as const;
+export const GA4_TOP_LEVEL_KEYS = [
   'dimensions',
   'metrics',
   'keyEvents',
@@ -283,16 +290,16 @@ const GA4_TOP_LEVEL_KEYS = [
   'measurementProtocolSecrets',
 ];
 /** `RETENTION_DURATION_UNSPECIFIED` is not a settable value, so it's excluded here. */
-const RETENTION_DURATIONS = ['TWO_MONTHS', 'FOURTEEN_MONTHS', 'TWENTY_SIX_MONTHS', 'THIRTY_EIGHT_MONTHS', 'FIFTY_MONTHS'] as const;
+export const RETENTION_DURATIONS = ['TWO_MONTHS', 'FOURTEEN_MONTHS', 'TWENTY_SIX_MONTHS', 'THIRTY_EIGHT_MONTHS', 'FIFTY_MONTHS'] as const;
 /** `GOOGLE_SIGNALS_STATE_UNSPECIFIED` is not a settable value; `*_CONSENT_*` values are output-only. */
-const GOOGLE_SIGNALS_STATES = ['GOOGLE_SIGNALS_ENABLED', 'GOOGLE_SIGNALS_DISABLED'] as const;
+export const GOOGLE_SIGNALS_STATES = ['GOOGLE_SIGNALS_ENABLED', 'GOOGLE_SIGNALS_DISABLED'] as const;
 /**
  * Only the current values were confirmed live (2026-08-31); the full enum sets weren't, so these
  * are validated as plain strings and passed through, like `measurementProtocolSecrets.displayName`,
  * rather than `requireEnum`'d against a guessed list.
  */
-const ATTRIBUTION_SETTINGS_KEYS = ['reportingAttributionModel', 'acquisitionConversionEventLookbackWindow', 'otherConversionEventLookbackWindow'];
-const ENHANCED_MEASUREMENT_KEYS = [
+export const ATTRIBUTION_SETTINGS_KEYS = ['reportingAttributionModel', 'acquisitionConversionEventLookbackWindow', 'otherConversionEventLookbackWindow'];
+export const ENHANCED_MEASUREMENT_KEYS = [
   'scrollsEnabled',
   'outboundClicksEnabled',
   'siteSearchEnabled',
@@ -300,27 +307,31 @@ const ENHANCED_MEASUREMENT_KEYS = [
   'fileDownloadsEnabled',
   'formInteractionsEnabled',
 ];
-const AUDIENCE_KEYS = ['description', 'membershipDurationDays', 'eventTrigger', 'exclusionDurationMode', 'filterClauses', 'protected'];
-const AUDIENCE_EVENT_TRIGGER_KEYS = ['eventName', 'logCondition'];
-const AUDIENCE_LOG_CONDITIONS = ['AUDIENCE_JOINED', 'AUDIENCE_MEMBERSHIP_RENEWED'] as const;
-const AUDIENCE_EXCLUSION_DURATION_MODES = ['EXCLUDE_TEMPORARILY', 'EXCLUDE_PERMANENTLY'] as const;
-const AUDIENCE_CLAUSE_TYPES = ['INCLUDE', 'EXCLUDE'] as const;
-const AUDIENCE_FILTER_SCOPES = [
+export const AUDIENCE_KEYS = ['description', 'membershipDurationDays', 'eventTrigger', 'exclusionDurationMode', 'filterClauses', 'protected'];
+export const AUDIENCE_EVENT_TRIGGER_KEYS = ['eventName', 'logCondition'];
+export const AUDIENCE_LOG_CONDITIONS = ['AUDIENCE_JOINED', 'AUDIENCE_MEMBERSHIP_RENEWED'] as const;
+export const AUDIENCE_EXCLUSION_DURATION_MODES = ['EXCLUDE_TEMPORARILY', 'EXCLUDE_PERMANENTLY'] as const;
+export const AUDIENCE_CLAUSE_TYPES = ['INCLUDE', 'EXCLUDE'] as const;
+export const AUDIENCE_FILTER_SCOPES = [
   'AUDIENCE_FILTER_SCOPE_WITHIN_SAME_EVENT',
   'AUDIENCE_FILTER_SCOPE_WITHIN_SAME_SESSION',
   'AUDIENCE_FILTER_SCOPE_ACROSS_ALL_SESSIONS',
 ] as const;
-const AUDIENCE_FILTER_CLAUSE_KEYS = ['clauseType', 'scope', 'filter'];
-const AUDIENCE_FILTER_EXPRESSION_KEYS = ['and', 'or', 'not', 'dimensionOrMetric', 'event'] as const;
-const AUDIENCE_DIMENSION_OR_METRIC_FILTER_KEYS = ['fieldName', 'atAnyPointInTime', 'inAnyNDayPeriod', 'string', 'inList', 'numeric', 'between'];
-const AUDIENCE_ONE_FILTER_KEYS = ['string', 'inList', 'numeric', 'between'] as const;
-const AUDIENCE_STRING_MATCH_TYPES = ['EXACT', 'BEGINS_WITH', 'ENDS_WITH', 'CONTAINS', 'FULL_REGEXP'] as const;
-const AUDIENCE_NUMERIC_OPERATIONS = ['EQUAL', 'LESS_THAN', 'GREATER_THAN'] as const;
-const AUDIENCE_EVENT_FILTER_KEYS = ['eventName', 'parameterFilter'];
-const MATCHING_CONDITION_KEYS = ['field', 'comparisonType', 'value', 'negated'];
+export const AUDIENCE_FILTER_CLAUSE_KEYS = ['clauseType', 'scope', 'filter'];
+export const AUDIENCE_FILTER_EXPRESSION_KEYS = ['and', 'or', 'not', 'dimensionOrMetric', 'event'] as const;
+export const AUDIENCE_DIMENSION_OR_METRIC_FILTER_KEYS = ['fieldName', 'atAnyPointInTime', 'inAnyNDayPeriod', 'string', 'inList', 'numeric', 'between'];
+export const AUDIENCE_ONE_FILTER_KEYS = ['string', 'inList', 'numeric', 'between'] as const;
+export const AUDIENCE_STRING_MATCH_TYPES = ['EXACT', 'BEGINS_WITH', 'ENDS_WITH', 'CONTAINS', 'FULL_REGEXP'] as const;
+export const AUDIENCE_NUMERIC_OPERATIONS = ['EQUAL', 'LESS_THAN', 'GREATER_THAN'] as const;
+export const AUDIENCE_STRING_FILTER_KEYS = ['matchType', 'value', 'caseSensitive'];
+export const AUDIENCE_IN_LIST_FILTER_KEYS = ['values', 'caseSensitive'];
+export const AUDIENCE_NUMERIC_FILTER_KEYS = ['operation', 'value'];
+export const AUDIENCE_BETWEEN_FILTER_KEYS = ['from', 'to'];
+export const AUDIENCE_EVENT_FILTER_KEYS = ['eventName', 'parameterFilter'];
+export const MATCHING_CONDITION_KEYS = ['field', 'comparisonType', 'value', 'negated'];
 /** `COMPARISON_TYPE_UNSPECIFIED` is not a settable value; `REGULAR_EXPRESSION*` are web-stream only,
  *  not enforced here since a mismatch surfaces as GA4's own error on apply. */
-const COMPARISON_TYPES = [
+export const COMPARISON_TYPES = [
   'EQUALS',
   'EQUALS_CASE_INSENSITIVE',
   'CONTAINS',
@@ -336,23 +347,23 @@ const COMPARISON_TYPES = [
   'REGULAR_EXPRESSION',
   'REGULAR_EXPRESSION_CASE_INSENSITIVE',
 ] as const;
-const PARAMETER_MUTATION_KEYS = ['parameter', 'parameterValue'];
-const EVENT_CREATE_RULE_KEYS = ['eventConditions', 'sourceCopyParameters', 'parameterMutations'];
-const EVENT_EDIT_RULE_KEYS = ['eventConditions', 'parameterMutations'];
+export const PARAMETER_MUTATION_KEYS = ['parameter', 'parameterValue'];
+export const EVENT_CREATE_RULE_KEYS = ['eventConditions', 'sourceCopyParameters', 'parameterMutations'];
+export const EVENT_EDIT_RULE_KEYS = ['eventConditions', 'parameterMutations'];
 /** Confirmed live 2026-08-29: `metricUnit` is mutable via PATCH, not immutable as the docs' silence
  *  on the point might suggest. Excludes `METRIC_UNIT_UNSPECIFIED`. */
-const METRIC_UNITS = ['STANDARD', 'CURRENCY', 'FEET', 'MILES', 'METERS', 'KILOMETERS', 'MILLISECONDS', 'SECONDS', 'MINUTES', 'HOURS'] as const;
-const CALCULATED_METRIC_KEYS = ['displayName', 'metricUnit', 'formula', 'description'];
-const CHANNEL_GROUP_KEYS = ['description', 'groupingRule', 'primary', 'protected'];
-const GROUPING_RULE_KEYS = ['displayName', 'expression'];
-const CHANNEL_GROUP_FILTER_EXPRESSION_KEYS = ['and', 'or', 'not', 'filter'] as const;
-const CHANNEL_GROUP_FILTER_KEYS = ['fieldName', 'string', 'inList'];
-const CHANNEL_GROUP_ONE_FILTER_KEYS = ['string', 'inList'] as const;
-const CHANNEL_GROUP_STRING_FILTER_KEYS = ['matchType', 'value'];
-const CHANNEL_GROUP_IN_LIST_KEYS = ['values'];
+export const METRIC_UNITS = ['STANDARD', 'CURRENCY', 'FEET', 'MILES', 'METERS', 'KILOMETERS', 'MILLISECONDS', 'SECONDS', 'MINUTES', 'HOURS'] as const;
+export const CALCULATED_METRIC_KEYS = ['displayName', 'metricUnit', 'formula', 'description'];
+export const CHANNEL_GROUP_KEYS = ['description', 'groupingRule', 'primary', 'protected'];
+export const GROUPING_RULE_KEYS = ['displayName', 'expression'];
+export const CHANNEL_GROUP_FILTER_EXPRESSION_KEYS = ['and', 'or', 'not', 'filter'] as const;
+export const CHANNEL_GROUP_FILTER_KEYS = ['fieldName', 'string', 'inList'];
+export const CHANNEL_GROUP_ONE_FILTER_KEYS = ['string', 'inList'] as const;
+export const CHANNEL_GROUP_STRING_FILTER_KEYS = ['matchType', 'value'];
+export const CHANNEL_GROUP_IN_LIST_KEYS = ['values'];
 /** Confirmed live 2026-08-29: unlike `AudienceDimensionOrMetricFilter`'s `stringFilter`, a channel
  *  group's `stringFilter`/`inListFilter` has no `caseSensitive` field — GA4 rejects it outright. */
-const CHANNEL_GROUP_STRING_MATCH_TYPES = ['EXACT', 'BEGINS_WITH', 'ENDS_WITH', 'CONTAINS', 'FULL_REGEXP', 'PARTIAL_REGEXP'] as const;
+export const CHANNEL_GROUP_STRING_MATCH_TYPES = ['EXACT', 'BEGINS_WITH', 'ENDS_WITH', 'CONTAINS', 'FULL_REGEXP', 'PARTIAL_REGEXP'] as const;
 
 export function validateConfig(parsed: ParsedConfig): AnalyticsConfig {
   const root = requireObject(parsed, parsed.data, []);
@@ -366,14 +377,14 @@ export function validateConfig(parsed: ParsedConfig): AnalyticsConfig {
   }
 
   const project = requireObject(parsed, root.project, ['project']);
-  checkUnknownKeys(parsed, project, ['name'], ['project']);
+  checkUnknownKeys(parsed, project, PROJECT_KEYS, ['project']);
   const projectName = requireString(parsed, project.name, ['project', 'name']);
 
   const google = requireObject(parsed, root.google, ['google']);
-  checkUnknownKeys(parsed, google, ['gtm', 'ga4'], ['google']);
+  checkUnknownKeys(parsed, google, GOOGLE_KEYS, ['google']);
 
   const gtmConfig = requireObject(parsed, google.gtm, ['google', 'gtm']);
-  checkUnknownKeys(parsed, gtmConfig, ['accountId', 'containerId', 'workspace'], ['google', 'gtm']);
+  checkUnknownKeys(parsed, gtmConfig, GOOGLE_GTM_KEYS, ['google', 'gtm']);
   const accountId = requireNumericId(parsed, gtmConfig.accountId, ['google', 'gtm', 'accountId']);
   const containerId = requireNumericId(parsed, gtmConfig.containerId, ['google', 'gtm', 'containerId']);
   const workspace =
@@ -382,7 +393,7 @@ export function validateConfig(parsed: ParsedConfig): AnalyticsConfig {
       : undefined;
 
   const ga4Config = requireObject(parsed, google.ga4, ['google', 'ga4']);
-  checkUnknownKeys(parsed, ga4Config, ['propertyId', 'measurementId'], ['google', 'ga4']);
+  checkUnknownKeys(parsed, ga4Config, GOOGLE_GA4_KEYS, ['google', 'ga4']);
   const propertyId = requireNumericId(parsed, ga4Config.propertyId, ['google', 'ga4', 'propertyId']);
   const measurementId =
     ga4Config.measurementId !== undefined
@@ -491,7 +502,7 @@ function validateParameters(
 
 function validateGtm(parsed: ParsedConfig, raw: unknown): AnalyticsConfig['gtm'] {
   const container = requireObject(parsed, raw, ['gtm']);
-  checkUnknownKeys(parsed, container, ['variables', 'triggers', 'tags', 'folders', 'builtInVariables', 'environments'], ['gtm']);
+  checkUnknownKeys(parsed, container, GTM_TOP_LEVEL_KEYS, ['gtm']);
   return {
     variables: validateResourceMap(parsed, 'variable', container.variables ?? {}, ['gtm', 'variables']),
     triggers: validateResourceMap(parsed, 'trigger', container.triggers ?? {}, ['gtm', 'triggers']),
@@ -502,7 +513,7 @@ function validateGtm(parsed: ParsedConfig, raw: unknown): AnalyticsConfig['gtm']
   };
 }
 
-const GTM_ENVIRONMENT_KEYS = ['url', 'enableDebug', 'protected'];
+export const GTM_ENVIRONMENT_KEYS = ['url', 'enableDebug', 'protected'];
 
 /**
  * GTM's own environment objects, which are container-level rather than workspace-level. The config
@@ -583,8 +594,8 @@ function validateResourceMap(
   return result;
 }
 
-const TRIGGER_FILTER_KEYS = ['variable', 'operator', 'value', 'negate', 'ignoreCase'];
-const TRIGGER_FILTER_OPERATOR_NAMES = Object.keys(TRIGGER_FILTER_OPERATORS);
+export const TRIGGER_FILTER_KEYS = ['variable', 'operator', 'value', 'negate', 'ignoreCase'];
+export const TRIGGER_FILTER_OPERATOR_NAMES = Object.keys(TRIGGER_FILTER_OPERATORS);
 
 /**
  * Normalizes as it checks — a number `value` becomes the string GTM stores, and `negate: false` /
@@ -678,8 +689,8 @@ function validateTagMap(parsed: ParsedConfig, raw: unknown, path: string[]): Rec
 
 function validateConsent(parsed: ParsedConfig, raw: unknown, path: string[]): ConsentDef {
   const def = requireObject(parsed, raw, path);
-  checkUnknownKeys(parsed, def, ['status', 'types'], path);
-  const status = requireEnum(parsed, def.status, ['needed', 'notNeeded'] as const, [...path, 'status']);
+  checkUnknownKeys(parsed, def, CONSENT_KEYS, path);
+  const status = requireEnum(parsed, def.status, CONSENT_STATUSES, [...path, 'status']);
   if (status === 'needed') {
     const types = requireStringArray(parsed, def.types, [...path, 'types']);
     if (types.length === 0) {
@@ -1132,7 +1143,7 @@ function validateAudienceDimensionOrMetricFilter(
   };
   if (def.string !== undefined) {
     const s = requireObject(parsed, def.string, [...path, 'string']);
-    checkUnknownKeys(parsed, s, ['matchType', 'value', 'caseSensitive'], [...path, 'string']);
+    checkUnknownKeys(parsed, s, AUDIENCE_STRING_FILTER_KEYS, [...path, 'string']);
     const caseSensitive = s.caseSensitive !== undefined ? requireBoolean(parsed, s.caseSensitive, [...path, 'string', 'caseSensitive']) : undefined;
     result.string = {
       matchType: requireEnum(parsed, s.matchType, AUDIENCE_STRING_MATCH_TYPES, [...path, 'string', 'matchType']),
@@ -1142,7 +1153,7 @@ function validateAudienceDimensionOrMetricFilter(
   }
   if (def.inList !== undefined) {
     const l = requireObject(parsed, def.inList, [...path, 'inList']);
-    checkUnknownKeys(parsed, l, ['values', 'caseSensitive'], [...path, 'inList']);
+    checkUnknownKeys(parsed, l, AUDIENCE_IN_LIST_FILTER_KEYS, [...path, 'inList']);
     const caseSensitive = l.caseSensitive !== undefined ? requireBoolean(parsed, l.caseSensitive, [...path, 'inList', 'caseSensitive']) : undefined;
     result.inList = {
       values: requireStringArray(parsed, l.values, [...path, 'inList', 'values']),
@@ -1151,7 +1162,7 @@ function validateAudienceDimensionOrMetricFilter(
   }
   if (def.numeric !== undefined) {
     const n = requireObject(parsed, def.numeric, [...path, 'numeric']);
-    checkUnknownKeys(parsed, n, ['operation', 'value'], [...path, 'numeric']);
+    checkUnknownKeys(parsed, n, AUDIENCE_NUMERIC_FILTER_KEYS, [...path, 'numeric']);
     result.numeric = {
       operation: requireEnum(parsed, n.operation, AUDIENCE_NUMERIC_OPERATIONS, [...path, 'numeric', 'operation']),
       value: requireNumber(parsed, n.value, [...path, 'numeric', 'value']),
@@ -1159,7 +1170,7 @@ function validateAudienceDimensionOrMetricFilter(
   }
   if (def.between !== undefined) {
     const b = requireObject(parsed, def.between, [...path, 'between']);
-    checkUnknownKeys(parsed, b, ['from', 'to'], [...path, 'between']);
+    checkUnknownKeys(parsed, b, AUDIENCE_BETWEEN_FILTER_KEYS, [...path, 'between']);
     result.between = {
       from: requireNumber(parsed, b.from, [...path, 'between', 'from']),
       to: requireNumber(parsed, b.to, [...path, 'between', 'to']),
@@ -1245,7 +1256,7 @@ function validateMetrics(
 // `buildDependencyGraph`'s topological sort (`CircularDependencyError`), not here.
 // Tag types that load a Google measurement/advertising script, so they need an explicit consent
 // call before firing. Other tag types (customHtml, customImage, ...) are too generic to guess at.
-const TAG_TYPES_THAT_NEED_CONSENT = ['ga4Event', 'googleTag'] as const;
+export const TAG_TYPES_THAT_NEED_CONSENT = ['ga4Event', 'googleTag'] as const;
 
 function checkConsentLint(parsed: ParsedConfig, gtm: AnalyticsConfig['gtm']): void {
   for (const [name, tag] of Object.entries(gtm.tags)) {
@@ -1305,9 +1316,9 @@ function checkPiiLint(parsed: ParsedConfig, events: Record<string, EventDef>): v
 // event and parameter names cap at 40 characters; an event carries at most 25 parameters;
 // a property carries at most 50 event-scoped custom dimensions (checked in `compile.ts`,
 // where event-derived and hand-written dimensions are merged).
-const GA4_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
-const GA4_NAME_MAX_LENGTH = 40;
-const GA4_MAX_PARAMETERS_PER_EVENT = 25;
+export const GA4_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
+export const GA4_NAME_MAX_LENGTH = 40;
+export const GA4_MAX_PARAMETERS_PER_EVENT = 25;
 
 // Automatically-collected event names GA4 refuses to accept as custom event names.
 const GA4_RESERVED_EVENT_NAMES = [

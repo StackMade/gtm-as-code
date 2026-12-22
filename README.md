@@ -51,6 +51,7 @@ analytics/.env.analytics.example
 `analytics/analytics.yaml` starts out empty, ready for you to fill in:
 
 ```yaml
+# yaml-language-server: $schema=https://cdn.jsdelivr.net/npm/@stackmade/gtm-as-code@0/schema/analytics-v1.schema.json
 version: 1
 
 project:
@@ -156,6 +157,23 @@ You don't need to pick scopes yourself. `plan` requests read-only scopes (`tagma
 
 The config file is looked up as `analytics.yaml` or `analytics/analytics.yaml` in the current
 directory, or you can point at a specific file with `-c, --config <path>`.
+
+### Editor support
+
+The package ships a JSON Schema for the config file. With the
+[YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml) for VS Code,
+or any editor that uses `yaml-language-server`, put this comment on the first line of
+`analytics.yaml` to get completion, hover docs and inline errors:
+
+```yaml
+# yaml-language-server: $schema=https://cdn.jsdelivr.net/npm/@stackmade/gtm-as-code@0/schema/analytics-v1.schema.json
+```
+
+`gtm-code init` writes this line for you. The `v1` in the file name is the config's `version`, and
+`@0` follows the latest 0.x release of the package. The schema checks the file as written: keys,
+types, enum values and required fields. It does not resolve `extends:`, `--env` or `${VAR}`
+references, and it does not check names that point at other entries (triggers, tags, folders) or
+the GA4 naming lints. `gtm-code validate` remains the full check.
 
 ### Environment variable interpolation
 
@@ -619,7 +637,8 @@ Global flags, available on every command:
 
 Interactively scaffolds `analytics/analytics.yaml`, `analytics/README.md`, and
 `analytics/.env.analytics.example`. If `analytics/analytics.yaml` already exists, asks before
-overwriting.
+overwriting. The generated config starts with a `# yaml-language-server` comment that points editors at the
+JSON Schema (see [Editor support](#editor-support)).
 
 ### `gtm-code validate`
 

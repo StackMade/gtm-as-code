@@ -4,6 +4,10 @@ import { createInterface } from 'node:readline';
 import { stdin as input, stdout as output } from 'node:process';
 import type { GlobalOptions } from '../options.js';
 
+/** The JSON Schema `$id`; the first line of the scaffold points editors (VS Code's YAML extension) at it. */
+export const CONFIG_SCHEMA_URL =
+  'https://cdn.jsdelivr.net/npm/@stackmade/gtm-as-code@0/schema/analytics-v1.schema.json';
+
 export async function init(_opts: GlobalOptions): Promise<void> {
   const dir = join(process.cwd(), 'analytics');
   const configPath = join(dir, 'analytics.yaml');
@@ -57,7 +61,8 @@ async function promptSequence(questions: string[]): Promise<string[]> {
 }
 
 function renderConfig(): string {
-  return `version: 1
+  return `# yaml-language-server: $schema=${CONFIG_SCHEMA_URL}
+version: 1
 
 project:
   name: change-me
