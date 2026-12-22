@@ -397,9 +397,10 @@ container and one property, `state.json` included.
 
 ### Access (`access:`)
 
-> Not checked against a live container or property yet. Every request below is built from Google's
-> API reference and tested against mocked clients only. Try it on a sandbox container and property
-> before pointing it at production.
+> Only partly checked against a live container. Listing GTM user permissions and the plan built
+> from it were run against a sandbox container. Every write, and everything on the GA4 side, is
+> built from Google's API reference and tested against mocked clients only. Try it on a sandbox
+> container and property before pointing it at production.
 
 `access:` declares who may use this config's GTM container and GA4 property:
 
@@ -461,6 +462,15 @@ Scopes: with `access:` declared, `plan` and `drift` add `tagmanager.manage.users
 `analytics.manage.users`. GTM has no read-only scope for user permissions, so `plan` holds a write
 scope for them. It still makes no writes. `plan` lists GTM user permissions once per run, for the
 whole account.
+
+`plan` reads a section only when it lists users or `.analytics/state.json` still records users for
+it. A config that manages only GTM users never lists GA4 access bindings, so it doesn't need the
+GA4 Administrator role, and the other way round.
+
+Listing GTM user permissions works with the account's User role. Granting, changing and revoking
+need the Administrator role, and GTM answers a non-administrator with NOT_FOUND ("Not found or
+permission denied") rather than PERMISSION_DENIED. Listing GA4 access bindings needs the GA4
+Administrator role.
 
 `pull` and `adopt` don't handle access. `pull` keeps an existing `access:` block as written and
 does not generate one.

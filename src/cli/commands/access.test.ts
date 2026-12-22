@@ -189,6 +189,29 @@ test('plan refuses a GTM account administrator, listed or tracked', async (t) =>
   }, { state: { 'google:gtm.userPermission:2:boss@example.com': 'accounts/1/user_permissions/1' } });
 });
 
+test('plan reads only the access sections the config declares or state tracks, since each needs its own admin role', async (t) => {
+  const listed = (calls: Request[]) => ({
+    gtm: calls.some((c) => c.url.endsWith('/user_permissions')),
+    ga4: calls.some((c) => c.url.endsWith('/accessBindings')),
+  });
+  await withProject(t, { access: { gtm: { 'a@example.com': 'read' } } }, {}, async ({ opts, calls }) => {
+    await computePlan(opts, []);
+    assert.deepEqual(listed(calls), { gtm: true, ga4: false });
+  });
+  await withProject(t, { access: { ga4: { 'a@example.com': 'viewer' } } }, {}, async ({ opts, calls }) => {
+    await computePlan(opts, []);
+    assert.deepEqual(listed(calls), { gtm: false, ga4: true });
+  });
+  await withProject(t, { access: {} }, {}, async ({ opts, calls }) => {
+    await computePlan(opts, []);
+    assert.deepEqual(listed(calls), { gtm: false, ga4: false });
+  });
+  await withProject(t, { access: {} }, {}, async ({ opts, calls }) => {
+    await computePlan(opts, []);
+    assert.deepEqual(listed(calls), { gtm: false, ga4: true });
+  }, { state: { 'google:ga4.accessBinding:5:gone@example.com': 'properties/5/accessBindings/2' } });
+});
+
 test('plan ignores an unmanaged GTM administrator', async (t) => {
   const live: Live = { userPermissions: [gtmUser(1, 'boss@example.com', [['2', 'publish']], 'admin')] };
   await withProject(t, { access: {} }, live, async ({ opts }) => {

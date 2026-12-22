@@ -12,6 +12,7 @@ import {
   checkPrincipal,
   checkTrackedAccessWithoutBlock,
   PLAN_ACCESS_SCOPES,
+  accessSections,
   readAccess,
   scopesFor,
   type AccessLive,
@@ -120,6 +121,7 @@ export async function computePlan(opts: GlobalOptions, scopes: string[], accessS
   const statePath = join(process.cwd(), '.analytics', 'state.json');
   const state = await readState(statePath);
   checkTrackedAccessWithoutBlock(config, state);
+  const accessRead = accessSections(config, state);
 
   const authScopes = scopesFor(config, scopes, accessScopes);
   let auth;
@@ -193,7 +195,12 @@ export async function computePlan(opts: GlobalOptions, scopes: string[], accessS
     ),
     gtm.listEnabledBuiltInVariables(),
     diffGa4Settings(ga4, config.ga4, resolvedStream),
-    config.access ? Promise.all([gtm.listUserPermissions(), ga4.listAccessBindings()]) : undefined,
+    config.access
+      ? Promise.all([
+          accessRead.gtm ? gtm.listUserPermissions() : Promise.resolve([]),
+          accessRead.ga4 ? ga4.listAccessBindings() : Promise.resolve([]),
+        ])
+      : undefined,
   ]);
 
   const builtInVariablesToEnable = config.gtm.builtInVariables

@@ -41,6 +41,19 @@ function tracked(state: StateFile, type: string, scope: string): Set<string> {
 }
 
 /**
+ * Which sections plan has to read: one that lists users, or one whose users state still tracks.
+ * Reading a section needs the Administrator role there, so a config managing only GTM users must not
+ * need it on the GA4 property too.
+ */
+export function accessSections(config: AnalyticsConfig, state: StateFile): { gtm: boolean; ga4: boolean } {
+  if (!config.access) return { gtm: false, ga4: false };
+  return {
+    gtm: Object.keys(config.access.gtm ?? {}).length > 0 || tracked(state, GTM_ACCESS_TYPE, config.google.gtm.containerId).size > 0,
+    ga4: Object.keys(config.access.ga4 ?? {}).length > 0 || tracked(state, GA4_ACCESS_TYPE, config.google.ga4.propertyId).size > 0,
+  };
+}
+
+/**
  * Removing the whole `access:` block would otherwise drop the manage-users scopes and every listing
  * with it, so users an earlier apply granted would silently stay. Fail instead.
  */

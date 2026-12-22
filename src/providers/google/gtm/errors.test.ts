@@ -21,3 +21,10 @@ test('extractApiStatus reads the Google API error body off a gaxios-style error'
 test('extractApiStatus falls back to the raw error message', () => {
   assert.equal(extractApiStatus(new Error('network down')), 'network down');
 });
+
+test('a denied user-management call asks for the account Administrator role, not Edit access', () => {
+  assert.match(new GtmApiError('list user permissions for account', '1', 'PERMISSION_DENIED').message, /Administrator role on this GTM account/);
+  assert.match(new GtmApiError('grant container access to', 'a@example.com', 'NOT_FOUND').message, /Administrator role on this GTM account/);
+  assert.match(new GtmApiError('list triggers', 'c1', 'PERMISSION_DENIED').message, /needs Edit access/);
+  assert.match(new GtmApiError('update trigger', 't', 'NOT_FOUND').message, /id may be wrong/);
+});
