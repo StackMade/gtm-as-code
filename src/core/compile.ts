@@ -128,7 +128,12 @@ export function toResources(config: AnalyticsConfig): Resource[] {
     resources.push({ id, type, provider: 'google', desiredState });
   };
 
-  for (const [id, def] of Object.entries(config.gtm.folders)) push(id, 'gtm.folder', def);
+  // A folder's name is its key. Anything else an older `pull` wrote, such as `name`, would differ from
+  // the `{}` GTM reads back on every run, so only `protected` is compared.
+  for (const [id, def] of Object.entries(config.gtm.folders)) {
+    const isProtected = (def as { protected?: unknown } | null)?.protected === true;
+    push(id, 'gtm.folder', isProtected ? { protected: true } : {});
+  }
   for (const [id, def] of Object.entries(config.gtm.variables)) push(id, 'gtm.variable', def);
   for (const [id, def] of Object.entries(config.gtm.triggers)) push(id, 'gtm.trigger', def);
   for (const [id, def] of Object.entries(config.gtm.tags)) push(id, 'gtm.tag', def);

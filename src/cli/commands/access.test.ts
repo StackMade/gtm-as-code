@@ -189,6 +189,21 @@ test('plan refuses a GTM account administrator, listed or tracked', async (t) =>
   }, { state: { 'google:gtm.userPermission:2:boss@example.com': 'accounts/1/user_permissions/1' } });
 });
 
+test('plan refuses when state tracks the identity gtm-code runs as, so a revoke cannot remove its own access', async (t) => {
+  await withProject(t, { access: {} }, {}, async ({ opts, calls }) => {
+    await assert.rejects(() => computePlan(opts, []), /records access\.ga4 for ci@project\.iam\.gserviceaccount\.com/);
+    assert.ok(!calls.some((c) => c.url.includes('accessBindings')));
+  }, { state: { [`google:ga4.accessBinding:5:${SA}`]: 'properties/5/accessBindings/9' } });
+});
+
+test('apply with no changes and no access: takes no state lock and writes nothing', async (t) => {
+  const { existsSync } = await import('node:fs');
+  await withProject(t, {}, {}, async ({ opts, dir }) => {
+    await apply(opts);
+    assert.equal(existsSync(join(dir, '.analytics')), false);
+  });
+});
+
 test('plan reads only the access sections the config declares or state tracks, since each needs its own admin role', async (t) => {
   const listed = (calls: Request[]) => ({
     gtm: calls.some((c) => c.url.endsWith('/user_permissions')),

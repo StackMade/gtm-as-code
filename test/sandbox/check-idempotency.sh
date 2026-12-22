@@ -18,6 +18,16 @@ teardown() {
   cli apply -c teardown.yaml --auto-approve --allow-destroy || status=1
   exit "$status"
 }
+# Teardown deletes every managed resource it finds, so it may only run on a sandbox that started with
+# none: otherwise it would delete what someone else left there.
+baseline=0
+cli plan -c teardown.yaml > /dev/null || baseline=$?
+if [ "$baseline" -ne 0 ]; then
+  echo "::error::the sandbox already holds managed resources (plan of teardown.yaml exited $baseline); clean it up first" >&2
+  exit 1
+fi
+pause
+
 trap teardown EXIT
 
 cli apply -c analytics.yaml --auto-approve

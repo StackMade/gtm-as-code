@@ -104,6 +104,19 @@ export async function pull(opts: PullOptions): Promise<void> {
  * instead of calling the API. GTM only — GA4 has no export-file equivalent, so the existing
  * `ga4:` section of the config (if any) is left untouched.
  */
+/**
+ * Gallery templates and the tags built from them, as the existing config declares them. `pull`
+ * cannot read them back (a `cvt_` tag only maps through state.json), and dropping them from the
+ * rewritten config would plan their deletion on the next apply.
+ */
+function keptTemplateDeclarations(raw: Record<string, unknown>): { templates?: unknown; tags: Record<string, unknown> } {
+  const gtm = (raw.gtm ?? {}) as { templates?: unknown; tags?: Record<string, unknown> };
+  const tags = Object.fromEntries(
+    Object.entries(gtm.tags ?? {}).filter(([, tag]) => (tag as { type?: unknown } | null)?.type === 'template'),
+  );
+  return { ...(gtm.templates !== undefined ? { templates: gtm.templates } : {}), tags };
+}
+
 async function pullFromExport(opts: PullOptions): Promise<void> {
   const configPath = resolveConfigPath(opts.config);
   const parsed = loadConfig(opts.config, opts.env);
@@ -139,7 +152,16 @@ async function pullFromExport(opts: PullOptions): Promise<void> {
   }) as Record<string, unknown>;
   const nextConfig = {
     ...raw,
-    gtm: { folders: resources.folders, variables: resources.variables, triggers: resources.triggers, tags: resources.tags },
+    gtm: (() => {
+      const kept = keptTemplateDeclarations(raw);
+      return {
+        folders: resources.folders,
+        variables: resources.variables,
+        triggers: resources.triggers,
+        tags: { ...resources.tags, ...kept.tags },
+        ...(kept.templates !== undefined ? { templates: kept.templates } : {}),
+      };
+    })(),
     ga4: existingGa4,
   };
 
@@ -189,14 +211,16 @@ async function pullAll(opts: PullOptions): Promise<void> {
   const { gtmResources, ga4Resources, counts } = await pullAllResources(gtm, ga4);
 
   const raw = parsed.data as Record<string, unknown>;
+  const kept = keptTemplateDeclarations(raw);
   const nextConfig = {
     ...raw,
     gtm: {
       folders: gtmResources.folder,
       variables: gtmResources.variable,
       triggers: gtmResources.trigger,
-      tags: gtmResources.tag,
+      tags: { ...gtmResources.tag, ...kept.tags },
       environments: gtmResources.environment,
+      ...(kept.templates !== undefined ? { templates: kept.templates } : {}),
     },
     ga4: {
       dimensions: ga4Resources.dimension,

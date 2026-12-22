@@ -75,7 +75,7 @@ export function checkTrackedAccessWithoutBlock(config: AnalyticsConfig, state: S
  * The identity gtm-code runs as must hold admin rights to manage users. Listing it would let a
  * config change lower or revoke the access every later run depends on.
  */
-export function checkPrincipal(config: AnalyticsConfig, principal: string | null): void {
+export function checkPrincipal(config: AnalyticsConfig, principal: string | null, state?: StateFile): void {
   if (!config.access) return;
   if (principal === null) {
     throw new Error(
@@ -91,6 +91,21 @@ export function checkPrincipal(config: AnalyticsConfig, principal: string | null
     throw new Error(
       `access.${sections[0]} lists ${principal}, the identity gtm-code runs as. Remove it from access: and manage that ` +
         "identity's own access outside this config, so no config change can lock gtm-code out.",
+    );
+  }
+  // A user recorded by an earlier apply and no longer listed plans a revoke. After a credential
+  // rotation that user can be the identity gtm-code now runs as.
+  const trackedSections = state
+    ? (['gtm', 'ga4'] as const).filter((section) =>
+        section === 'gtm'
+          ? tracked(state, GTM_ACCESS_TYPE, config.google.gtm.containerId).has(principal)
+          : tracked(state, GA4_ACCESS_TYPE, config.google.ga4.propertyId).has(principal),
+      )
+    : [];
+  if (trackedSections.length > 0) {
+    throw new Error(
+      `.analytics/state.json records access.${trackedSections[0]} for ${principal}, the identity gtm-code runs as. Remove ` +
+        'its entry from state.json and manage that identity outside this config, so no apply can revoke its own access.',
     );
   }
 }

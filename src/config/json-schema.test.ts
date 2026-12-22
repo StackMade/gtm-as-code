@@ -14,12 +14,15 @@ const schema = JSON.parse(
 
 type Node = Record<string, unknown>;
 
-/** Walks property names from the root, following `$ref`s, `additionalProperties` (as `*`) and array `items` (as `[]`). */
+/** Walks property names from the root, following `$ref`s, a single-entry `allOf`, `additionalProperties` (as `*`) and array `items` (as `[]`). */
 function at(path: string): Node {
   let node: Node = schema;
   const deref = () => {
-    while (typeof node.$ref === 'string')
-      node = schema.$defs[(node.$ref as string).replace('#/$defs/', '')];
+    for (;;) {
+      if (typeof node.$ref === 'string') node = schema.$defs[(node.$ref as string).replace('#/$defs/', '')];
+      else if (Array.isArray(node.allOf) && node.allOf.length === 1 && node.properties === undefined) node = node.allOf[0] as Node;
+      else return;
+    }
   };
   for (const segment of path.split('.').filter(Boolean)) {
     deref();
@@ -204,4 +207,13 @@ test('JSON Schema access block uses the GA4 roles and email pattern schema.ts us
   for (const section of ['access.gtm', 'access.ga4']) {
     assert.deepEqual(at(section).propertyNames, { $ref: '#/$defs/email' });
   }
+});
+
+test('template tag parameters need a key at the top level and in a map, not in a list', () => {
+  const keyed = schema.$defs.gtmKeyedParameter as Node;
+  assert.deepEqual(keyed.required, ['type', 'key']);
+  assert.equal(((at('gtm.tags.*.parameter') as Node).items as Node).$ref, '#/$defs/gtmKeyedParameter');
+  const param = schema.$defs.gtmParameter as Node & { properties: Record<string, Node> };
+  assert.equal((param.properties.map.items as Node).$ref, '#/$defs/gtmKeyedParameter');
+  assert.equal((param.properties.list.items as Node).$ref, '#/$defs/gtmParameter');
 });

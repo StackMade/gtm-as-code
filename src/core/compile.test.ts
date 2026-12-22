@@ -163,3 +163,11 @@ test('toResources flattens a compiled config into the generic Resource model', (
   assert.ok(tag);
   assert.equal(tag?.provider, 'google');
 });
+
+test('a folder compares as {} or { protected: true }, whatever else an older pull wrote', () => {
+  const config = baseConfig({
+    gtm: { variables: {}, triggers: {}, tags: {}, folders: { Consent: { name: 'Consent' }, Ads: { protected: true } }, builtInVariables: [], environments: {}, templates: {} },
+  });
+  const folders = toResources(config).filter((r) => r.type === 'gtm.folder');
+  assert.deepEqual(folders.map((r) => [r.id, r.desiredState]), [['Consent', {}], ['Ads', { protected: true }]]);
+});

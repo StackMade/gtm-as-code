@@ -41,7 +41,7 @@ export async function apply(opts: GlobalOptions): Promise<void> {
     const result = await computePlan(opts, [SCOPES.gtmEdit, SCOPES.ga4Edit], APPLY_ACCESS_SCOPES);
 
     if (!hasPlanChanges(result)) {
-      await withStateLock(result.statePath, () => recordAccessState(result));
+      if (result.config.access) await withStateLock(result.statePath, () => recordAccessState(result));
       console.log('No changes.');
       return;
     }

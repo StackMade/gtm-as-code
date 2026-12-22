@@ -897,9 +897,11 @@ function validateTagMap(parsed: ParsedConfig, raw: unknown, path: string[]): Rec
     result[name] = {
       ...def,
       ...templateFields,
+      ...normalizeTypeFields(parsed, def, type, itemPath),
       type,
       trigger,
-      exceptTrigger,
+      // Empty means none, as GTM reads it back; keeping [] would plan an update on every run.
+      exceptTrigger: exceptTrigger?.length ? exceptTrigger : undefined,
       setupTags,
       teardownTags,
       folder,
@@ -916,6 +918,29 @@ function validateTagMap(parsed: ParsedConfig, raw: unknown, path: string[]): Rec
  * shape GTM needs is checked. Whether `template` names a declared key is checked with the other
  * cross-references.
  */
+/**
+ * Brings type-specific tag fields to the form GTM reads back, so an empty or disabled option does not
+ * plan an update on every run: an empty `configParameters`, `urlPassthrough: false` and empty
+ * `linkerDomains` mean the same as leaving them out.
+ */
+function normalizeTypeFields(parsed: ParsedConfig, def: Json, type: string, path: string[]): Record<string, unknown> {
+  if (type === 'googleTag' && def.configParameters !== undefined) {
+    const params = requireObject(parsed, def.configParameters, [...path, 'configParameters']);
+    return { configParameters: Object.keys(params).length > 0 ? params : undefined };
+  }
+  if (type === 'conversionLinker') {
+    const urlPassthrough =
+      def.urlPassthrough !== undefined ? requireBoolean(parsed, def.urlPassthrough, [...path, 'urlPassthrough']) : undefined;
+    const rawDomains = typeof def.linkerDomains === 'string' ? def.linkerDomains.split(',') : def.linkerDomains;
+    const domains =
+      rawDomains !== undefined
+        ? requireStringArray(parsed, rawDomains, [...path, 'linkerDomains']).map((d) => d.trim()).filter((d) => d !== '')
+        : [];
+    return { urlPassthrough: urlPassthrough || undefined, linkerDomains: domains.length > 0 ? domains : undefined };
+  }
+  return {};
+}
+
 function validateTemplateTagFields(parsed: ParsedConfig, def: Json, type: string, path: string[]): Pick<TagDef, 'template' | 'parameter'> {
   if (type !== 'template') {
     for (const field of ['template', 'parameter'] as const) {

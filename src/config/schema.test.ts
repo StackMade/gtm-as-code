@@ -1016,3 +1016,36 @@ test('gallery templates: two keys for the same gallery repository are rejected',
     (error: unknown) => error instanceof ConfigError && /Same gallery template as[\s\S]*gtm\.templates\.consent-mode/.test(error.message),
   );
 });
+
+test('empty exceptTrigger, empty googleTag configParameters and disabled linker options read as absent', () => {
+  const config = validate(`
+gtm:
+  triggers:
+    t: { type: pageview }
+  tags:
+    a: { type: customHtml, html: "<script></script>", trigger: [t], consent: { status: notNeeded }, exceptTrigger: [] }
+    g: { type: googleTag, measurementId: G-ABC, trigger: [t], consent: { status: notNeeded }, configParameters: {} }
+    l: { type: conversionLinker, trigger: [t], consent: { status: notNeeded }, urlPassthrough: false, linkerDomains: [] }
+    m: { type: conversionLinker, trigger: [t], consent: { status: notNeeded }, urlPassthrough: true, linkerDomains: " a.com , b.com " }
+`);
+  assert.equal(config.gtm.tags.a.exceptTrigger, undefined);
+  assert.equal((config.gtm.tags.g as Record<string, unknown>).configParameters, undefined);
+  assert.equal((config.gtm.tags.l as Record<string, unknown>).urlPassthrough, undefined);
+  assert.equal((config.gtm.tags.l as Record<string, unknown>).linkerDomains, undefined);
+  assert.deepEqual((config.gtm.tags.m as Record<string, unknown>).linkerDomains, ['a.com', 'b.com']);
+  assert.equal((config.gtm.tags.m as Record<string, unknown>).urlPassthrough, true);
+});
+
+test('a quoted urlPassthrough is rejected instead of silently ignored', () => {
+  assert.throws(
+    () =>
+      validate(`
+gtm:
+  triggers:
+    t: { type: pageview }
+  tags:
+    l: { type: conversionLinker, trigger: [t], consent: { status: notNeeded }, urlPassthrough: "true" }
+`),
+    ConfigError,
+  );
+});

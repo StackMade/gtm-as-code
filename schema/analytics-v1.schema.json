@@ -723,7 +723,7 @@
           "type": "array",
           "description": "type: template only. GTM's own parameter list for the template's fields, passed through.",
           "items": {
-            "$ref": "#/$defs/gtmParameter"
+            "$ref": "#/$defs/gtmKeyedParameter"
           }
         }
       },
@@ -801,8 +801,8 @@
             },
             "version": {
               "type": "string",
-              "pattern": "^[0-9a-f]{40}$",
-              "description": "Full commit sha, one listed in the repository's metadata.yaml."
+              "pattern": "^([0-9a-f]{40}|\\$\\{[^}]+\\})$",
+              "description": "Full commit sha, one listed in the repository's metadata.yaml, or a ${VAR} reference the CLI resolves and checks."
             }
           },
           "additionalProperties": false
@@ -813,6 +813,11 @@
         }
       },
       "additionalProperties": false
+    },
+    "gtmKeyedParameter": {
+      "description": "A parameter at the top level of a template tag or inside a map: it needs a key. List entries do not.",
+      "allOf": [{ "$ref": "#/$defs/gtmParameter" }],
+      "required": ["type", "key"]
     },
     "gtmParameter": {
       "type": "object",
@@ -836,7 +841,7 @@
         "map": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/gtmParameter"
+            "$ref": "#/$defs/gtmKeyedParameter"
           }
         }
       },

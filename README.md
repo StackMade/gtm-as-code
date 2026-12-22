@@ -332,7 +332,9 @@ How templates are tracked:
   Nothing in GTM changes.
 
 Templates written from a `.tpl` file on disk aren't supported, and neither is a template created
-in the GTM UI. `pull` and `adopt` skip templates, and `pull` skips tags built from one.
+in the GTM UI. `pull` can't read templates or the tags built from them back from GTM, so a full
+`pull` copies the existing `gtm.templates` block and every `type: template` tag into the config it
+writes, as they were. `adopt` skips them.
 
 ### Environments
 

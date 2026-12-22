@@ -127,7 +127,7 @@ export async function computePlan(opts: GlobalOptions, scopes: string[], accessS
   let auth;
   if (config.access) {
     const authorized = await authorizeWithPrincipal(authScopes);
-    checkPrincipal(config, authorized.principal);
+    checkPrincipal(config, authorized.principal, state);
     auth = authorized.client;
   } else {
     auth = await authorize(authScopes);
