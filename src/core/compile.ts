@@ -142,6 +142,9 @@ export function toResources(config: AnalyticsConfig): Resource[] {
   for (const [id, def] of Object.entries(config.ga4.calculatedMetrics)) push(id, 'ga4.calculatedMetric', def);
   for (const [id, def] of Object.entries(config.ga4.channelGroups)) push(id, 'ga4.channelGroup', def);
   for (const [id, def] of Object.entries(config.ga4.measurementProtocolSecrets)) push(id, 'ga4.measurementProtocolSecret', def);
+  // `access:` users, keyed by lower-cased email. See providers/google/access.ts for how they are read and written.
+  for (const [email, permission] of Object.entries(config.access?.gtm ?? {})) push(email, 'gtm.userPermission', { permission });
+  for (const [email, roles] of Object.entries(config.access?.ga4 ?? {})) push(email, 'ga4.accessBinding', { roles });
 
   return resources;
 }

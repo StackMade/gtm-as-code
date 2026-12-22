@@ -99,6 +99,7 @@ program
   .option('--auto-approve', 'skip the confirmation prompt', false)
   .option('--allow-destroy', 'allow apply to include deletes', false)
   .option('--allow-destroy-protected', 'allow apply to delete resources marked `protected: true`', false)
+  .option('--allow-revoke-access', 'allow apply to revoke access from a user `access:` no longer lists (needs --allow-destroy too)', false)
   .action(async function (this: Command) {
     await apply(globalOptions(this));
   });

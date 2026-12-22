@@ -10,4 +10,6 @@ export interface GlobalOptions {
   autoApprove?: boolean;
   allowDestroy?: boolean;
   allowDestroyProtected?: boolean;
+  /** `--allow-revoke-access`: lets apply remove a user that `access:` no longer lists. */
+  allowRevokeAccess?: boolean;
 }

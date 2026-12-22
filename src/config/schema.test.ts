@@ -891,3 +891,43 @@ test('a missing or non-integer version is reported as expected 1', () => {
     assert.throws(() => validateConfig(parsed), /Expected/);
   }
 });
+
+test('access: emails are lower-cased, a single GA4 role becomes a list, roles are sorted and deduplicated', () => {
+  const config = validate(`
+access:
+  gtm:
+    Analyst@Example.com: read
+  ga4:
+    Analyst@Example.com: analyst
+    lead@example.com: [editor, analyst, editor]
+`);
+  assert.deepEqual(config.access, {
+    gtm: { 'analyst@example.com': 'read' },
+    ga4: { 'analyst@example.com': ['analyst'], 'lead@example.com': ['analyst', 'editor'] },
+  });
+});
+
+test('access: a config without the block has no access key, and an empty block is an empty access list', () => {
+  assert.equal(validate('').access, undefined);
+  assert.deepEqual(validate('\naccess: {}\n').access, { gtm: {}, ga4: {} });
+});
+
+test('access: unknown keys, bad permissions and roles, non-email keys, empty role lists and case duplicates fail', () => {
+  const bad = [
+    'access:\n  gmt: {}',
+    'access:\n  gtm:\n    a@example.com: admin',
+    'access:\n  gtm:\n    a@example.com: noAccess',
+    'access:\n  ga4:\n    a@example.com: [owner]',
+    'access:\n  ga4:\n    a@example.com: []',
+    'access:\n  gtm:\n    not-an-email: read',
+    'access:\n  gtm:\n    a@example.com: read\n    A@example.com: edit',
+  ];
+  for (const yaml of bad) assert.throws(() => validate(`\n${yaml}\n`), ConfigError, yaml);
+});
+
+test('access: an unknown section suggests the closest one', () => {
+  assert.throws(
+    () => validate('\naccess:\n  gtn: {}\n'),
+    (error: unknown) => error instanceof ConfigError && /Did you mean[\s\S]*gtm/.test(error.message),
+  );
+});

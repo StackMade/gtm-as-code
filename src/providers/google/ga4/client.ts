@@ -96,6 +96,13 @@ export type Ga4Kind = keyof typeof KINDS;
 /** A GA4 Admin API object, as GA4 itself represents it (its `name` is the full resource path). */
 export type Ga4Object = Record<string, unknown> & { name?: string };
 
+/** A property-level access binding. `name` is output only: `properties/{p}/accessBindings/{id}`. */
+export interface Ga4AccessBinding {
+  name?: string;
+  user?: string;
+  roles?: string[];
+}
+
 type Ga4ListResponse = Record<string, unknown> & { nextPageToken?: string };
 
 /** The Admin API caps `pageSize` at 200 and coerces anything higher down to it. */
@@ -249,6 +256,56 @@ export class Ga4Client {
       }
     } catch (error) {
       throw new Ga4ApiError(`delete ${kind}`, name, extractApiStatus(error), { cause: error });
+    }
+  }
+
+  /** Property-level bindings only: account-level bindings are never read or written. */
+  async listAccessBindings(): Promise<Ga4AccessBinding[]> {
+    const bindings: Ga4AccessBinding[] = [];
+    let pageToken: string | undefined;
+    try {
+      do {
+        const response = await this.auth.request<Ga4ListResponse>({
+          url: `${V1ALPHA_BASE_URL}/properties/${this.propertyId}/accessBindings`,
+          params: { pageSize: GA4_MAX_PAGE_SIZE, ...(pageToken ? { pageToken } : {}) },
+        });
+        bindings.push(...((response.data.accessBindings as Ga4AccessBinding[] | undefined) ?? []));
+        pageToken = response.data.nextPageToken;
+      } while (pageToken);
+    } catch (error) {
+      throw new Ga4ApiError('list accessBindings', this.propertyId, extractApiStatus(error), { cause: error });
+    }
+    return bindings;
+  }
+
+  async createAccessBinding(binding: Ga4AccessBinding): Promise<Ga4AccessBinding> {
+    try {
+      const response = await this.auth.request<Ga4AccessBinding>({
+        url: `${V1ALPHA_BASE_URL}/properties/${this.propertyId}/accessBindings`,
+        method: 'POST',
+        data: binding,
+      });
+      return response.data;
+    } catch (error) {
+      throw new Ga4ApiError('create accessBinding', binding.user ?? '', extractApiStatus(error), { cause: error });
+    }
+  }
+
+  /** The reference page for `accessBindings.patch` lists no `updateMask`, so the body is the whole binding minus its `name`. */
+  async updateAccessBindingRoles(name: string, user: string, roles: string[]): Promise<Ga4AccessBinding> {
+    try {
+      const response = await this.auth.request<Ga4AccessBinding>({ url: `${V1ALPHA_BASE_URL}/${name}`, method: 'PATCH', data: { user, roles } });
+      return response.data;
+    } catch (error) {
+      throw new Ga4ApiError('update accessBinding', name, extractApiStatus(error), { cause: error });
+    }
+  }
+
+  async deleteAccessBinding(name: string): Promise<void> {
+    try {
+      await this.auth.request({ url: `${V1ALPHA_BASE_URL}/${name}`, method: 'DELETE' });
+    } catch (error) {
+      throw new Ga4ApiError('delete accessBinding', name, extractApiStatus(error), { cause: error });
     }
   }
 

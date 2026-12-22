@@ -43,6 +43,15 @@ export function gtmIdField(kind: GtmKind): 'folderId' | 'variableId' | 'triggerI
 /** A GTM API variable/trigger/tag/environment payload, as GTM itself represents it. */
 export type GtmObject = Record<string, unknown> & { notes?: string; description?: string };
 
+/** A GTM account's record of one user's access: account level plus one entry per container. */
+export interface GtmUserPermission {
+  path?: string;
+  accountId?: string;
+  emailAddress?: string;
+  accountAccess?: { permission?: string };
+  containerAccess?: Array<{ containerId: string; permission: string }>;
+}
+
 type GtmListResponse = Record<string, unknown> & { nextPageToken?: string };
 
 /**
@@ -183,6 +192,55 @@ export class GtmClient {
       await this.auth.request({ url: `${this.collectionUrl(kind)}/${gtmId}`, method: 'DELETE' });
     } catch (error) {
       throw new GtmApiError(`delete ${kind}`, resourceId, extractApiStatus(error), { cause: error });
+    }
+  }
+
+  private userPermissionsUrl(): string {
+    return `${BASE_URL}/accounts/${this.ref.accountId}/user_permissions`;
+  }
+
+  /** Every user on the account, in one paged listing, so `plan` costs one call however many users `access:` lists. */
+  async listUserPermissions(): Promise<GtmUserPermission[]> {
+    const permissions: GtmUserPermission[] = [];
+    let pageToken: string | undefined;
+    try {
+      do {
+        const response = await this.auth.request<{ userPermission?: GtmUserPermission[]; nextPageToken?: string }>({
+          url: this.userPermissionsUrl(),
+          params: pageToken ? { pageToken } : undefined,
+        });
+        permissions.push(...(response.data.userPermission ?? []));
+        pageToken = response.data.nextPageToken;
+      } while (pageToken);
+    } catch (error) {
+      throw new GtmApiError('list user permissions for account', this.ref.accountId, extractApiStatus(error), { cause: error });
+    }
+    return permissions;
+  }
+
+  /** `path` is the UserPermission's own `path`, e.g. `accounts/1/user_permissions/2`. */
+  async getUserPermission(path: string, email: string): Promise<GtmUserPermission> {
+    try {
+      return (await this.auth.request<GtmUserPermission>({ url: `${BASE_URL}/${path}` })).data;
+    } catch (error) {
+      throw new GtmApiError('read the user permission of', email, extractApiStatus(error), { cause: error });
+    }
+  }
+
+  async createUserPermission(permission: GtmUserPermission): Promise<GtmUserPermission> {
+    try {
+      return (await this.auth.request<GtmUserPermission>({ url: this.userPermissionsUrl(), method: 'POST', data: permission })).data;
+    } catch (error) {
+      throw new GtmApiError('grant container access to', permission.emailAddress ?? '', extractApiStatus(error), { cause: error });
+    }
+  }
+
+  /** Replaces the whole UserPermission: the caller sends every container entry back, not only the one it changes. */
+  async updateUserPermission(path: string, permission: GtmUserPermission): Promise<GtmUserPermission> {
+    try {
+      return (await this.auth.request<GtmUserPermission>({ url: `${BASE_URL}/${path}`, method: 'PUT', data: permission })).data;
+    } catch (error) {
+      throw new GtmApiError('update the container access of', permission.emailAddress ?? path, extractApiStatus(error), { cause: error });
     }
   }
 

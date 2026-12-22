@@ -7,7 +7,15 @@ import { checkMovedTargets, relabelMoved, type MovedFrom } from '../../core/move
 import { diff, deepEqual } from '../../core/diff.js';
 import type { Change, Resource } from '../../core/resource.js';
 import { readState } from '../../core/state.js';
-import { authorize, SCOPES } from '../../providers/google/auth/index.js';
+import { authorize, authorizeWithPrincipal, SCOPES } from '../../providers/google/auth/index.js';
+import {
+  checkPrincipal,
+  checkTrackedAccessWithoutBlock,
+  PLAN_ACCESS_SCOPES,
+  readAccess,
+  scopesFor,
+  type AccessLive,
+} from '../../providers/google/access.js';
 import { GtmClient, resolveWorkspaceId, gtmIdField, type GtmKind, type GtmObject } from '../../providers/google/gtm/client.js';
 import { fromGtmPayload } from '../../providers/google/gtm/mapping.js';
 import { BUILT_IN_VARIABLES } from '../../providers/google/gtm/builtin-variables.js';
@@ -48,6 +56,8 @@ const KIND_LABEL: Record<string, string> = {
   'ga4.calculatedMetric': 'calculated metric',
   'ga4.channelGroup': 'channel group',
   'ga4.measurementProtocolSecret': 'measurement protocol secret',
+  'gtm.userPermission': 'user permission',
+  'ga4.accessBinding': 'access binding',
 };
 
 export interface PlanResult {
@@ -70,9 +80,15 @@ export interface PlanResult {
   ga4Settings: Ga4SettingsDiff;
   /** `google.ga4.measurementId` if set, else derived from the resolved web stream (PRD gap closed 2026-08-30). */
   measurementId: string | undefined;
+  /** Live user permissions and access bindings, by email. Absent when config has no `access:`. */
+  access?: AccessLive;
 }
 
-/** Read-only by design: `*Readonly` scopes and `listManaged` only, never create/update/delete. */
+/**
+ * Read-only by design: listings only, never create/update/delete. The scopes are the `*Readonly`
+ * ones, plus `tagmanager.manage.users` when config declares `access:`, because GTM offers no
+ * read-only scope for user permissions.
+ */
 export async function plan(opts: GlobalOptions): Promise<void> {
   try {
     const result = await computePlan(opts, [SCOPES.gtmReadonly, SCOPES.ga4Readonly]);
@@ -86,8 +102,11 @@ export async function plan(opts: GlobalOptions): Promise<void> {
   }
 }
 
-/** `apply` passes edit scopes so it can reuse these clients without a second `authorize()`. */
-export async function computePlan(opts: GlobalOptions, scopes: string[]): Promise<PlanResult> {
+/**
+ * `apply` passes edit scopes so it can reuse these clients without a second `authorize()`.
+ * `accessScopes` are added only when config declares `access:`.
+ */
+export async function computePlan(opts: GlobalOptions, scopes: string[], accessScopes: string[] = PLAN_ACCESS_SCOPES): Promise<PlanResult> {
   const parsed = loadConfig(opts.config, opts.env);
   const interpolated = { ...parsed, data: interpolateConfig(parsed) };
   const config = validateConfig(interpolated);
@@ -95,7 +114,19 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
   // Reject invalid dependency graphs before credential discovery or any remote calls.
   compileEvents(config, parsed.file);
 
-  const auth = await authorize(scopes);
+  const statePath = join(process.cwd(), '.analytics', 'state.json');
+  const state = await readState(statePath);
+  checkTrackedAccessWithoutBlock(config, state);
+
+  const authScopes = scopesFor(config, scopes, accessScopes);
+  let auth;
+  if (config.access) {
+    const authorized = await authorizeWithPrincipal(authScopes);
+    checkPrincipal(config, authorized.principal);
+    auth = authorized.client;
+  } else {
+    auth = await authorize(authScopes);
+  }
   const ga4 = new Ga4Client(auth, config.google.ga4.propertyId);
 
   // Resolved once, up front: `compileEvents` needs the stream's `measurementId` when config doesn't
@@ -111,9 +142,6 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
     config.google.gtm.workspace,
   );
   const gtm = new GtmClient(auth, { accountId: config.google.gtm.accountId, containerId: config.google.gtm.containerId, workspaceId });
-  const statePath = join(process.cwd(), '.analytics', 'state.json');
-  const state = await readState(statePath);
-
   const remote: Resource[] = [];
   const gtmIds: Record<string, string> = {};
   const ga4Names: Record<string, string> = {};
@@ -136,7 +164,7 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
 
   // Folders and triggers had to be read first — reverse mapping needs them — but nothing
   // below depends on anything else here, so the remaining listings go out together.
-  const [gtmManaged, ga4Managed, enabledBuiltInVariables, ga4Settings] = await Promise.all([
+  const [gtmManaged, ga4Managed, enabledBuiltInVariables, ga4Settings, liveAccess] = await Promise.all([
     Promise.all(
       GTM_KINDS.map(async (kind) => ({
         kind,
@@ -151,6 +179,7 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
     ),
     gtm.listEnabledBuiltInVariables(),
     diffGa4Settings(ga4, config.ga4, resolvedStream),
+    config.access ? Promise.all([gtm.listUserPermissions(), ga4.listAccessBindings()]) : undefined,
   ]);
 
   const builtInVariablesToEnable = config.gtm.builtInVariables
@@ -183,6 +212,13 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
     }
   }
 
+  let access: AccessLive | undefined;
+  if (liveAccess) {
+    const read = readAccess(config, state, ...liveAccess);
+    remote.push(...read.remote);
+    access = read.live;
+  }
+
   const desired = toResources(compiled);
   checkMovedTargets(moves, desired);
   const changes = diff(desired, remote, movedFrom);
@@ -207,6 +243,7 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
     builtInVariablesToEnable,
     ga4Settings,
     measurementId: derivedMeasurementId,
+    ...(access ? { access } : {}),
   };
 }
 

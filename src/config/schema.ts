@@ -287,11 +287,28 @@ export interface AnalyticsConfig {
   };
   /** Pending renames, see `MoveDef`. Absent when the config has no `moved:` block. */
   moved?: MoveDef[];
+  /** Who has access to this config's container and property. Absent when the config has no `access:` block. */
+  access?: AccessDef;
+}
+
+/** Emails are lower-cased. GA4 roles are short names, sorted, without the `predefinedRoles/` prefix. */
+export interface AccessDef {
+  gtm: Record<string, GtmAccessPermission>;
+  ga4: Record<string, Ga4AccessRole[]>;
 }
 
 type Json = Record<string, unknown>;
 
-export const TOP_LEVEL_KEYS = ['version', 'project', 'google', 'events', 'gtm', 'ga4', 'moved'];
+export const TOP_LEVEL_KEYS = ['version', 'project', 'google', 'events', 'gtm', 'ga4', 'moved', 'access'];
+export const ACCESS_KEYS = ['gtm', 'ga4'];
+/** Container permissions `access.gtm` may grant. `noAccess` is expressed by leaving the user out. */
+export const GTM_ACCESS_PERMISSIONS = ['read', 'edit', 'approve', 'publish'] as const;
+export type GtmAccessPermission = (typeof GTM_ACCESS_PERMISSIONS)[number];
+/** GA4 predefined roles, as `predefinedRoles/<name>` minus the prefix. */
+export const GA4_ACCESS_ROLES = ['viewer', 'analyst', 'editor', 'admin', 'no-cost-data', 'no-revenue-data'] as const;
+export type Ga4AccessRole = (typeof GA4_ACCESS_ROLES)[number];
+/** Deliberately loose: Google checks the address itself, this only catches a typo or a non-email key. */
+export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const PROJECT_KEYS = ['name'];
 export const GOOGLE_KEYS = ['gtm', 'ga4'];
 export const GOOGLE_GTM_KEYS = ['accountId', 'containerId', 'workspace'];
@@ -451,6 +468,7 @@ export function validateConfig(parsed: ParsedConfig): AnalyticsConfig {
   const gtm = validateGtm(parsed, root.gtm ?? {});
   const ga4 = validateGa4(parsed, root.ga4 ?? {});
   const moved = root.moved !== undefined ? validateMoved(parsed, root.moved) : undefined;
+  const access = root.access !== undefined ? validateAccess(parsed, root.access) : undefined;
 
   checkCrossReferences(parsed, gtm, ga4);
   checkConsentLint(parsed, gtm);
@@ -468,7 +486,44 @@ export function validateConfig(parsed: ParsedConfig): AnalyticsConfig {
     gtm,
     ga4,
     ...(moved ? { moved } : {}),
+    ...(access ? { access } : {}),
   };
+}
+
+function validateAccess(parsed: ParsedConfig, raw: unknown): AccessDef {
+  const root = requireObject(parsed, raw ?? {}, ['access']);
+  checkUnknownKeys(parsed, root, ACCESS_KEYS, ['access']);
+  const gtm: Record<string, GtmAccessPermission> = {};
+  for (const [key, value] of Object.entries(requireObject(parsed, root.gtm ?? {}, ['access', 'gtm']))) {
+    const email = accessEmail(parsed, key, gtm, ['access', 'gtm']);
+    gtm[email] = requireEnum(parsed, value, GTM_ACCESS_PERMISSIONS, ['access', 'gtm', key]);
+  }
+  const ga4: Record<string, Ga4AccessRole[]> = {};
+  for (const [key, value] of Object.entries(requireObject(parsed, root.ga4 ?? {}, ['access', 'ga4']))) {
+    const email = accessEmail(parsed, key, ga4, ['access', 'ga4']);
+    const list = typeof value === 'string' ? [value] : value;
+    if (!Array.isArray(list) || list.length === 0) {
+      fail(parsed, ['access', 'ga4', key], [
+        { label: 'Expected', value: `a role or a non-empty list of roles: ${GA4_ACCESS_ROLES.join(' | ')}` },
+        { label: 'Received', value: Array.isArray(list) ? 'empty list' : describeType(value) },
+      ]);
+    }
+    const roles = list.map((role, index) => requireEnum(parsed, role, GA4_ACCESS_ROLES, ['access', 'ga4', key, String(index)]));
+    ga4[email] = [...new Set(roles)].sort();
+  }
+  return { gtm, ga4 };
+}
+
+function accessEmail(parsed: ParsedConfig, key: string, seen: Record<string, unknown>, path: string[]): string {
+  if (!EMAIL_PATTERN.test(key)) {
+    fail(parsed, [...path, key], [
+      { label: 'Expected', value: 'an email address as the key' },
+      { label: 'Received', value: key },
+    ]);
+  }
+  const email = key.toLowerCase();
+  if (email in seen) fail(parsed, [...path, key], [{ label: 'The same user twice', value: email }]);
+  return email;
 }
 
 /**

@@ -48,6 +48,7 @@ const CLOSED_OBJECTS: [string, readonly string[]][] = [
   ['gtm.environments.*', S.GTM_ENVIRONMENT_KEYS],
   ['ga4', S.GA4_TOP_LEVEL_KEYS],
   ['moved.[]', S.MOVE_KEYS],
+  ['access', S.ACCESS_KEYS],
   ['ga4.dimensions.*', S.DIMENSION_KEYS],
   ['ga4.metrics.*', S.METRIC_KEYS],
   ['ga4.attributionSettings', S.ATTRIBUTION_SETTINGS_KEYS],
@@ -113,6 +114,7 @@ const ENUMS: [string, readonly string[]][] = [
   ['ga4.metrics.*.scope', S.SCOPES],
   ['ga4.dataRetention', S.RETENTION_DURATIONS],
   ['moved.[].kind', S.MOVABLE_KINDS],
+  ['access.gtm.*', S.GTM_ACCESS_PERMISSIONS],
   ['ga4.googleSignals', S.GOOGLE_SIGNALS_STATES],
   ['ga4.audiences.*.eventTrigger.logCondition', S.AUDIENCE_LOG_CONDITIONS],
   ['ga4.audiences.*.exclusionDurationMode', S.AUDIENCE_EXCLUSION_DURATION_MODES],
@@ -188,4 +190,15 @@ test('JSON Schema environment overrides allow exactly the paths loader.ts lets a
     sorted(leaves),
     sorted(ENVIRONMENT_OVERRIDABLE_PATHS.map((path) => path.join('.'))),
   );
+});
+
+test('JSON Schema access block uses the GA4 roles and email pattern schema.ts uses', () => {
+  assert.deepEqual(sorted(schema.$defs.ga4AccessRole.enum), sorted(S.GA4_ACCESS_ROLES));
+  assert.equal(schema.$defs.email.pattern, S.EMAIL_PATTERN.source);
+  const ga4Value = at('access.ga4.*').anyOf as Node[];
+  assert.deepEqual(ga4Value[0], { $ref: '#/$defs/ga4AccessRole' });
+  assert.deepEqual((ga4Value[1].items as Node).$ref, '#/$defs/ga4AccessRole');
+  for (const section of ['access.gtm', 'access.ga4']) {
+    assert.deepEqual(at(section).propertyNames, { $ref: '#/$defs/email' });
+  }
 });

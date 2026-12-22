@@ -150,7 +150,8 @@ Federation.
 You don't need to pick scopes yourself. `plan` requests read-only scopes (`tagmanager.readonly`,
 `analytics.readonly`), `apply` requests edit scopes (`tagmanager.edit.containers`,
 `analytics.edit`), and `publish` and `rollback` request `tagmanager.publish` and
-`tagmanager.edit.containerversions`.
+`tagmanager.edit.containerversions`. A config with an [`access:`](#access-access) block adds the
+user-management scopes; one without it requests exactly the scopes listed here.
 
 ## Configuration reference
 
@@ -336,6 +337,76 @@ One run covers one environment. To apply to several, run the command once per en
 resolution happens before validation, so every command downstream sees an ordinary config with one
 container and one property, `state.json` included.
 
+### Access (`access:`)
+
+> Not checked against a live container or property yet. Every request below is built from Google's
+> API reference and tested against mocked clients only. Try it on a sandbox container and property
+> before pointing it at production.
+
+`access:` declares who may use this config's GTM container and GA4 property:
+
+```yaml
+access:
+  gtm:
+    analyst@example.com: read            # read | edit | approve | publish, on this container only
+  ga4:
+    analyst@example.com: [analyst]       # one role or a list, on this property only
+    lead@example.com: editor             # viewer | analyst | editor | admin | no-cost-data | no-revenue-data
+```
+
+Changes take effect when `apply` writes them. GTM user permissions are not part of the workspace, so
+`publish` doesn't gate them and `rollback` doesn't undo them.
+
+Emails are lower-cased. GA4 roles are Google's predefined roles: `analyst` means
+`predefinedRoles/analyst`. `plan` shows each user as a `gtm.userPermission` or `ga4.accessBinding`
+resource, with the email as its id, in all three output formats and in `drift`.
+
+What it changes, and what it leaves alone:
+
+- It changes only the users it manages. A user is managed when `access:` lists them, or when an earlier `apply`
+  granted them access from this config and recorded them in `.analytics/state.json`. Everyone else
+  with access is never listed, changed or revoked. Listing a user who already has access plans an
+  update, or nothing if it already matches, and `apply` records them from then on.
+  A recorded user who is no longer listed and has no access left, for example because someone
+  revoked it in the Google UI, is dropped from the state file on the next `apply`.
+- In GTM it changes only this container. `apply` reads the user's account record just before writing,
+  replaces the entry for this config's container, and sends every other container entry and the
+  account-level access back unchanged. A user new to the account is added with account access
+  `user`. Revoking removes this container's entry. It never deletes the user from the account,
+  because that would remove them from every container.
+- In GA4 it changes only this property. `apply` creates, updates or deletes the user's property-level
+  access binding. Account-level bindings are never read or written. Group bindings are ignored.
+
+Guards:
+
+- Revoking access, which is what removing a user from `access:` does, needs
+  `--allow-revoke-access` on top of `--allow-destroy`.
+- The identity `gtm-code` runs as can't appear in `access:`. It needs GTM account Administrator and
+  GA4 Administrator rights to manage users, and a config change must not be able to lower them.
+  `plan` reads that identity from the credential: `client_email` of a service-account key, the
+  target of impersonated credentials, or the service account in
+  `service_account_impersonation_url` for Workload Identity Federation. User credentials from
+  `gcloud auth application-default login`, and Workload Identity Federation without
+  impersonation, name no email. With those, a config that declares `access:` fails `plan`,
+  because the check can't run. Impersonate a service account instead.
+- A GTM account administrator can't be managed here, listed or not. `plan` fails naming the email,
+  because a container permission doesn't limit an administrator.
+- Removing the whole `access:` block while `.analytics/state.json` still records users fails
+  `plan`. Without the block nothing reads or revokes their access. Declare `access: {}` to plan the
+  revokes.
+- `access:` is root-only. An `extends:` target can't set it, and an `environments:` entry can't
+  override it. With environments, the block applies to whichever container and property `--env`
+  selects.
+
+Scopes: with `access:` declared, `plan` and `drift` add `tagmanager.manage.users` and
+`analytics.manage.users.readonly`, and `apply` adds `tagmanager.manage.users` and
+`analytics.manage.users`. GTM has no read-only scope for user permissions, so `plan` holds a write
+scope for them. It still makes no writes. `plan` lists GTM user permissions once per run, for the
+whole account.
+
+`pull` and `adopt` don't handle access. `pull` keeps an existing `access:` block as written and
+does not generate one.
+
 ### Schema
 
 ```yaml
@@ -364,6 +435,12 @@ environments:                  # optional, see Environments above; needs --env <
 
 moved:                         # optional, see Renaming a resource above
   - { kind: string, from: string, to: string }
+
+access:                        # optional, root config only, see Access above
+  gtm:
+    <email>: read | edit | approve | publish
+  ga4:
+    <email>: <role> | [<role>, ...]  # viewer | analyst | editor | admin | no-cost-data | no-revenue-data
 
 events:
   <event_name>:
@@ -703,7 +780,7 @@ The read-only, CI-friendly sibling of `plan`. Authorizes with the same read-only
 live state against config, and reports whether they've diverged, without printing the full plan
 detail `plan` does. Exit code `1` if drift is found (or on error), `0` if clean.
 
-### `gtm-code apply [--auto-approve] [--allow-destroy] [--allow-destroy-protected]`
+### `gtm-code apply [--auto-approve] [--allow-destroy] [--allow-destroy-protected] [--allow-revoke-access]`
 
 Runs the same diff as `plan`, then executes it. Dependency cycles are rejected by `validate` and
 `plan` before any API calls, and by `apply` before any writes. Deletes go first (environments, tags,
@@ -714,7 +791,9 @@ says which flag it wanted rather than waiting: a scripted run passes `--auto-app
 `--allow-destroy` if the plan deletes anything.
 
 `apply` only writes to the GTM workspace. Nothing reaches the live container until you run
-`gtm-code publish`. Before writing anything, `apply` also checks whether the workspace has changes
+`gtm-code publish`. The exception is [`access:`](#access-access): GTM user permissions are not
+part of the workspace, so a grant or revoke takes effect as soon as `apply` writes it, and
+`publish` and `rollback` don't cover it. Before writing anything, `apply` also checks whether the workspace has changes
 it can't safely merge, most likely from someone editing the same workspace in the GTM UI, and
 refuses to proceed if it finds any rather than overwriting them.
 
@@ -737,6 +816,10 @@ A resource marked `protected: true` in config needs `--allow-destroy-protected` 
 the rest of the plan. GTM resources carry the flag in their own `notes` field, alongside the
 existing ownership metadata; GA4 has no such field, so its flag lives in `.analytics/state.json`
 instead (see [State](#state)).
+
+Revoking a user's access, a delete of a `gtm.userPermission` or `ga4.accessBinding`, needs
+`--allow-revoke-access` on top of `--allow-destroy`. Access changes are written after everything
+else in the run. See [Access](#access-access).
 
 ### `gtm-code publish`
 
@@ -825,6 +908,9 @@ GA4 resources this tool owns, plus which of them are `protected: true` (its `pro
 field). GTM ownership, and its own `protected` flag, are tracked differently, via a `notes` field
 this tool writes onto each GTM object it manages. Resources not tracked as managed are never
 touched or deleted.
+
+It also records the users an `access:` block has granted access to, per container and property, so
+that removing one from the block plans a revoke. Users it doesn't record are never revoked.
 
 `apply` holds an exclusive lock (`.analytics/state.json.lock`) for the duration of the run. Two
 concurrent `apply`s against the same state file can't interleave writes: the second one fails fast
@@ -993,7 +1079,7 @@ Not available yet. These are known gaps, so please don't file a bug for them:
   See [Schema](#schema) for what is covered
 - A single run writing to more than one container or property at once. Several environments mean
   several runs, one per `--env`; see [Environments](#environments)
-- Access as code (GTM user permissions, GA4 access bindings)
+- Access as code (`access:`) is built but has not been checked against a live container or property
 
 There is deliberately no `action.yml` in this repository. The GitHub Action ships from
 [StackMade/gtm-as-code-action](https://github.com/StackMade/gtm-as-code-action) so that its version

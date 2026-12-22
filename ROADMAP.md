@@ -445,9 +445,15 @@ share one threat model: a pull request changes files that a workflow then feeds 
 
 ## Next: access as code
 
-GTM user permissions and GA4 access bindings, moved out of 0.9 and not started. A mistake here
-becomes a security incident rather than a wrong tag, so this gets its own milestone and its own
-guards.
+GTM user permissions and GA4 access bindings, moved out of 0.9. A mistake here becomes a security
+incident rather than a wrong tag, so this gets its own milestone and its own guards.
+
+Built, awaiting a live check. The `access:` block plans and applies a permission on this config's
+container and a role binding on this config's property, per user, with mocked-client tests only.
+Guards: revoking needs `--allow-revoke-access`, the running identity can't be listed, GTM account
+administrators are refused, and dropping the block while state still tracks users fails `plan`.
+Before release it needs one run against the sandbox container and property: grant, change, and
+revoke a test user in each.
 
 ## 1.0
 

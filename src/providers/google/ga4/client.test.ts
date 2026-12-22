@@ -110,3 +110,40 @@ test('create on calculatedMetric throws when no id override is given', async () 
 
   await assert.rejects(() => client.create('calculatedMetric', { displayName: 'x', metricUnit: 'STANDARD', formula: '(1)' }), /calculatedMetricId/);
 });
+
+test('listAccessBindings reads property-level bindings on v1alpha, following nextPageToken', async () => {
+  const pages = [
+    { accessBindings: [{ name: 'properties/1/accessBindings/a', user: 'a@example.com' }], nextPageToken: 'p2' },
+    { accessBindings: [{ name: 'properties/1/accessBindings/b', user: 'b@example.com' }] },
+  ];
+  const urls: string[] = [];
+  let call = 0;
+  const auth = {
+    request: async (options: { url: string }) => {
+      urls.push(options.url);
+      return { data: pages[call++] };
+    },
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const client = new Ga4Client(auth as any, '1');
+
+  const bindings = await client.listAccessBindings();
+
+  assert.deepEqual(bindings.map((b) => b.user), ['a@example.com', 'b@example.com']);
+  assert.deepEqual(urls, Array(2).fill('https://analyticsadmin.googleapis.com/v1alpha/properties/1/accessBindings'));
+});
+
+test('deleteAccessBinding wraps failures in Ga4ApiError', async () => {
+  const auth = {
+    request: async () => {
+      throw { response: { data: { error: { status: 'NOT_FOUND' } } } };
+    },
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const client = new Ga4Client(auth as any, '1');
+
+  await assert.rejects(
+    () => client.deleteAccessBinding('properties/1/accessBindings/a'),
+    (error: unknown) => error instanceof Error && error.name === 'Ga4ApiError' && /NOT_FOUND/.test(error.message),
+  );
+});

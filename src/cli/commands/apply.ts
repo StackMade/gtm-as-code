@@ -12,6 +12,7 @@ import { toGa4Payload } from '../../providers/google/ga4/mapping.js';
 import type { Ga4Kind } from '../../providers/google/ga4/client.js';
 import { hasGa4SettingsChanges, verifyGa4SettingsApplied, type Ga4SettingsMismatch } from '../../providers/google/ga4/settings.js';
 import { WorkspaceConflictError } from '../../providers/google/gtm/errors.js';
+import { APPLY_ACCESS_SCOPES, applyAccessChanges, findAccessRevokes, isAccessType, reconcileAccessState } from '../../providers/google/access.js';
 import { printFailure } from '../failure.js';
 import type { GlobalOptions } from '../options.js';
 
@@ -37,9 +38,10 @@ const GA4_UPDATE_MASK: Record<Ga4Kind, string[]> = {
 
 export async function apply(opts: GlobalOptions): Promise<void> {
   try {
-    const result = await computePlan(opts, [SCOPES.gtmEdit, SCOPES.ga4Edit]);
+    const result = await computePlan(opts, [SCOPES.gtmEdit, SCOPES.ga4Edit], APPLY_ACCESS_SCOPES);
 
     if (!hasPlanChanges(result)) {
+      await withStateLock(result.statePath, () => recordAccessState(result));
       console.log('No changes.');
       return;
     }
@@ -61,6 +63,8 @@ export async function apply(opts: GlobalOptions): Promise<void> {
           '. Pass --allow-destroy-protected to allow it.',
       );
     }
+
+    checkAccessRevokes(result.changes, opts);
 
     printDestructiveWarnings(result.changes);
     console.log('Apply these changes?\n');
@@ -110,6 +114,28 @@ function printSettingsMismatches(mismatches: Ga4SettingsMismatch[]): void {
   );
 }
 
+/**
+ * Revoking someone's access is a separate decision from deleting a tag, so it needs its own flag on
+ * top of `--allow-destroy`, which this runs after.
+ */
+export function checkAccessRevokes(changes: Change[], opts: Pick<GlobalOptions, 'allowRevokeAccess'>): void {
+  const revokes = findAccessRevokes(changes);
+  if (revokes.length === 0 || opts.allowRevokeAccess) return;
+  throw new Error(
+    'This apply would revoke access: ' +
+      revokes.map((c) => `${c.resource.type} ${c.resource.id}`).join(', ') +
+      '. Pass --allow-revoke-access, together with --allow-destroy, to allow it.',
+  );
+}
+
+/** Records listed users who already have their access, and forgets tracked ones whose access is gone. */
+async function recordAccessState(result: PlanResult): Promise<void> {
+  if (!result.access) return;
+  const state = await readState(result.statePath);
+  const next = reconcileAccessState(result.config, result.access, state);
+  if (next !== state) await writeState(result.statePath, next);
+}
+
 /** Deletes of resources marked `protected: true`, which need `--allow-destroy-protected` on top of `--allow-destroy`. */
 export function findProtectedDeletes(changes: Change[]): Array<Extract<Change, { operation: 'delete' }>> {
   return changes.filter(
@@ -156,7 +182,7 @@ async function execute(result: PlanResult): Promise<void> {
   }
 
   const gtmChangesByKind = groupGtm(changes);
-  const ga4Changes = changes.filter((c) => resourceOf(c).type.startsWith('ga4.'));
+  const ga4Changes = changes.filter((c) => resourceOf(c).type.startsWith('ga4.') && !isAccessType(resourceOf(c).type));
 
   const isDelete = (c: Change): c is Extract<Change, { operation: 'delete' }> => c.operation === 'delete';
   const isUpdate = (c: Change): c is Extract<Change, { operation: 'update' }> => c.operation === 'update';
@@ -181,7 +207,7 @@ async function execute(result: PlanResult): Promise<void> {
 
   // Dependency order, tracking new trigger ids so a tag created in the same run can reference them.
   const createsById = new Map(
-    changes.filter(isCreate).filter((c) => c.resource.type.startsWith('gtm.')).map((c) => [`${c.resource.type.split('.')[1]}:${c.resource.id}`, c]),
+    changes.filter(isCreate).filter((c) => c.resource.type.startsWith('gtm.') && !isAccessType(c.resource.type)).map((c) => [`${c.resource.type.split('.')[1]}:${c.resource.id}`, c]),
   );
   // A GTM resource kind that is not a node in the dependency graph would be silently skipped here
   // and `apply` would still report success, which is the worst shape a bug in this tool can take.
@@ -252,13 +278,20 @@ async function execute(result: PlanResult): Promise<void> {
     state = setProtected(state, key, (change.after.desiredState as Record<string, unknown>).protected === true);
     await writeState(statePath, state);
   }
+
+  // Last, so a failure in the container or property above leaves access as it was.
+  if (result.access) {
+    state = await applyAccessChanges(changes, { config: result.config, gtm, ga4, live: result.access }, state, (next) => writeState(statePath, next));
+    const recorded = reconcileAccessState(result.config, result.access, state);
+    if (recorded !== state) await writeState(statePath, recorded);
+  }
 }
 
 function groupGtm(changes: Change[]): Record<GtmKind, Change[]> {
   const groups: Record<GtmKind, Change[]> = { folder: [], variable: [], trigger: [], tag: [], environment: [] };
   for (const change of changes) {
     const type = resourceOf(change).type;
-    if (!type.startsWith('gtm.')) continue;
+    if (!type.startsWith('gtm.') || isAccessType(type)) continue;
     groups[type.split('.')[1] as GtmKind].push(change);
   }
   return groups;

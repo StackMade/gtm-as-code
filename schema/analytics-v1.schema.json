@@ -324,6 +324,30 @@
         },
         "additionalProperties": false
       }
+    },
+    "access": {
+      "description": "Who has access to this config's GTM container and GA4 property, keyed by email. Root config only: extends: targets and environments: cannot set it. Users not listed here and never applied from here are left alone. Removing a user that an earlier apply granted needs apply --allow-destroy --allow-revoke-access.",
+      "type": "object",
+      "properties": {
+        "gtm": {
+          "description": "Permission on this config's container only. Other containers and account access are never changed.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/email" },
+          "additionalProperties": { "enum": ["read", "edit", "approve", "publish"] }
+        },
+        "ga4": {
+          "description": "Predefined roles on this config's property, as one role or a list.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/email" },
+          "additionalProperties": {
+            "anyOf": [
+              { "$ref": "#/$defs/ga4AccessRole" },
+              { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ga4AccessRole" } }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false,
@@ -349,6 +373,13 @@
     }
   },
   "$defs": {
+    "email": {
+      "type": "string",
+      "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+    },
+    "ga4AccessRole": {
+      "enum": ["viewer", "analyst", "editor", "admin", "no-cost-data", "no-revenue-data"]
+    },
     "numericId": {
       "description": "Digits only, as Google issues them, or a ${VAR} reference that resolves to one.",
       "type": "string",
