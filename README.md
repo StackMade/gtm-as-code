@@ -340,7 +340,8 @@ container and one property, `state.json` included.
 ### Schema
 
 ```yaml
-version: 1                     # only 1 is accepted
+version: 1                     # the config format; only 1 exists. A newer one fails with a
+                               # message to upgrade gtm-code
 
 project:
   name: string

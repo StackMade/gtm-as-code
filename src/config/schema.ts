@@ -397,16 +397,31 @@ export const CHANNEL_GROUP_IN_LIST_KEYS = ['values'];
  *  group's `stringFilter`/`inListFilter` has no `caseSensitive` field — GA4 rejects it outright. */
 export const CHANNEL_GROUP_STRING_MATCH_TYPES = ['EXACT', 'BEGINS_WITH', 'ENDS_WITH', 'CONTAINS', 'FULL_REGEXP', 'PARTIAL_REGEXP'] as const;
 
+/** The config format this release reads. It changes only on a breaking change to the format. */
+export const CONFIG_VERSION = 1;
+
 export function validateConfig(parsed: ParsedConfig): AnalyticsConfig {
   const root = requireObject(parsed, parsed.data, []);
-  checkUnknownKeys(parsed, root, TOP_LEVEL_KEYS, []);
 
-  if (root.version !== 1) {
-    fail(parsed, ['version'], [
-      { label: 'Expected', value: '1' },
-      { label: 'Received', value: describeType(root.version) },
-    ]);
+  // Checked before any key: a newer format may add keys, and "unknown property" would hide the cause.
+  if (root.version !== CONFIG_VERSION) {
+    const newer = typeof root.version === 'number' && Number.isInteger(root.version) && root.version > CONFIG_VERSION;
+    fail(
+      parsed,
+      ['version'],
+      newer
+        ? [
+            { label: 'Config version', value: String(root.version) },
+            { label: 'This gtm-code reads', value: `version ${CONFIG_VERSION} only` },
+            { label: 'Fix', value: 'upgrade @stackmade/gtm-as-code to a release that reads this version' },
+          ]
+        : [
+            { label: 'Expected', value: String(CONFIG_VERSION) },
+            { label: 'Received', value: describeType(root.version) },
+          ],
+    );
   }
+  checkUnknownKeys(parsed, root, TOP_LEVEL_KEYS, []);
 
   const project = requireObject(parsed, root.project, ['project']);
   checkUnknownKeys(parsed, project, PROJECT_KEYS, ['project']);

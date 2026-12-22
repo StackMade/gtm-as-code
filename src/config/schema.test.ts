@@ -874,3 +874,20 @@ moved:
 `);
   assert.equal(config.moved?.length, 2);
 });
+
+test('a config written for a newer format says to upgrade, before complaining about its keys', () => {
+  const parsed = parseYaml('analytics.yaml', 'version: 2\nproject: { name: test }\nsomethingNew: true\n');
+  assert.throws(() => validateConfig(parsed), (error: unknown) => {
+    assert.ok(error instanceof ConfigError);
+    assert.match(String(error.message), /upgrade @stackmade\/gtm-as-code/);
+    assert.doesNotMatch(String(error.message), /Unknown property/);
+    return true;
+  });
+});
+
+test('a missing or non-integer version is reported as expected 1', () => {
+  for (const version of ['', 'version: "1"\n', 'version: 0\n', 'version: 1.5\n']) {
+    const parsed = parseYaml('analytics.yaml', `${version}project: { name: test }\n`);
+    assert.throws(() => validateConfig(parsed), /Expected/);
+  }
+});
