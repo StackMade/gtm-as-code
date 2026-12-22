@@ -688,7 +688,7 @@ gtm:
   assert.throws(() => validate(`
 gtm:
   tags:
-    t: { type: conversionLinker, consent: { status: notNeeded } }
+    t: { type: floodlightCounter, consent: { status: notNeeded } }
 `), ConfigError);
 });
 

@@ -501,3 +501,21 @@ test('a folder and a tag with no exceptTrigger or configParameters round-trip to
   const gtm = toGtmPayload('tag', 'ga4_config', tag, { triggerGtmIds: { all_pages: '3' } });
   assert.ok(deepEqual(fromGtmPayload('tag', gtm, { triggerGtmIdToLogicalId: { '3': 'all_pages' } }), tag));
 });
+
+test('conversionLinker maps to GTM "gclidw" with cross-domain and passthrough parameters, and back', () => {
+  const desired = { type: 'conversionLinker', linkerDomains: ['example.com', 'example.org'], urlPassthrough: true, trigger: ['All Pages'] };
+  const gtm = toGtmPayload('tag', 'linker', desired);
+  assert.equal(gtm.type, 'gclidw');
+  assert.deepEqual(gtm.parameter, [
+    { type: 'boolean', key: 'enableCrossDomain', value: 'true' },
+    { type: 'template', key: 'linkerDomains', value: 'example.com,example.org' },
+    { type: 'boolean', key: 'enableUrlPassthrough', value: 'true' },
+  ]);
+  assert.deepEqual(fromGtmPayload('tag', gtm), desired);
+});
+
+test('a bare conversionLinker has no parameters and round-trips to just its type and triggers', () => {
+  const gtm = toGtmPayload('tag', 'linker', { type: 'conversionLinker', trigger: ['All Pages'] });
+  assert.equal(gtm.parameter, undefined);
+  assert.deepEqual(fromGtmPayload('tag', gtm), { type: 'conversionLinker', trigger: ['All Pages'] });
+});

@@ -50,7 +50,7 @@ export const SUPPORTED_GTM_TYPES: Record<'variable' | 'trigger' | 'tag', readonl
     'googleTagSettings',
   ],
   trigger: [...BARE_TRIGGER_TYPES, 'elementVisibility', 'timer', 'triggerGroup', 'customEvent'],
-  tag: ['customHtml', 'customImage', 'ga4Event', 'googleTag'],
+  tag: ['customHtml', 'customImage', 'conversionLinker', 'ga4Event', 'googleTag'],
 };
 
 /**
@@ -374,6 +374,26 @@ function toGtmPayloadByType(
     };
   }
 
+  // GTM's "Conversion Linker" (`gclidw`). Parameter keys and types confirmed against the sandbox
+  // container 2026-12-22: `linkerDomains` is a comma-separated template, not a list.
+  if (kind === 'tag' && type === 'conversionLinker') {
+    const domains = desiredState.linkerDomains as string[] | string | undefined;
+    const parameter: GtmParam[] = [];
+    if (domains !== undefined && domains.length > 0) {
+      parameter.push(
+        { type: 'boolean', key: 'enableCrossDomain', value: 'true' },
+        { type: 'template', key: 'linkerDomains', value: Array.isArray(domains) ? domains.join(',') : String(domains) },
+      );
+    }
+    if (desiredState.urlPassthrough === true) parameter.push({ type: 'boolean', key: 'enableUrlPassthrough', value: 'true' });
+    return {
+      name: resourceId,
+      type: 'gclidw',
+      ...(parameter.length > 0 ? { parameter } : {}),
+      ...resolveTagTriggerIds(desiredState, context),
+    };
+  }
+
   if (kind === 'tag' && type === 'ga4Event') {
     const parameters = (desiredState.parameters ?? {}) as Record<string, string>;
     const measurementId = context.measurementId ?? (desiredState.measurementId as string | undefined);
@@ -552,6 +572,16 @@ function fromGtmPayloadByType(kind: GtmKind, object: GtmObject, context: Reverse
 
   if (kind === 'tag' && object.type === 'html') {
     return { type: 'customHtml', html: param('html'), ...recoverTagTriggerIds(object, context) };
+  }
+
+  if (kind === 'tag' && object.type === 'gclidw') {
+    const domains = param('enableCrossDomain') === 'true' ? param('linkerDomains') : undefined;
+    return {
+      type: 'conversionLinker',
+      ...(domains ? { linkerDomains: domains.split(',').map((d) => d.trim()) } : {}),
+      ...(param('enableUrlPassthrough') === 'true' ? { urlPassthrough: true } : {}),
+      ...recoverTagTriggerIds(object, context),
+    };
   }
 
   if (kind === 'tag' && object.type === 'img') {

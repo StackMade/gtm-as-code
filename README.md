@@ -412,6 +412,8 @@ gtm:
       #   --allow-destroy, before apply may delete it
       # consent (required on ga4Event/googleTag tags) maps to GTM's consentSettings; types is only
       #   allowed when status is needed
+      # type: conversionLinker takes linkerDomains: [string, ...] (turns on cross-domain linking)
+      #   and urlPassthrough: boolean, both optional
 
 ga4:
   dimensions:
@@ -986,9 +988,9 @@ Not available yet. These are known gaps, so please don't file a bug for them:
 - `gtm-code migrate`
 - AMP built-in variables (a web container rejects them)
 - The `urlMatches` trigger filter operator
-- GTM custom templates; conversion linker and community-gallery template tags (their payloads need
-  fields, like Floodlight ids or a gallery template's own parameter schema, this tool can't
-  live-verify against a sandbox container). See [Schema](#schema) for what is covered
+- GTM custom templates and community-gallery template tags (their payloads need a gallery
+  template's own parameter schema, which this tool can't live-verify against a sandbox container).
+  See [Schema](#schema) for what is covered
 - A single run writing to more than one container or property at once. Several environments mean
   several runs, one per `--env`; see [Environments](#environments)
 - Access as code (GTM user permissions, GA4 access bindings)

@@ -158,13 +158,12 @@ in 0.4.
 
 Before this milestone the tool covered one variable type, one trigger type and two tag types, so
 most real containers could not be expressed at all. Items were ordered by how many containers each
-unlocks. Three stay open and are marked below: the remaining built-in variables, conversion linker
-and gallery tags, and custom templates.
+unlocks. Two stay open and are marked below: gallery tags and custom templates.
 
-- Built-in variables — **done**. The click/page/form/error/history/debug set (`gtm.builtInVariables`
-  in config), enable-only through `plan`/`apply`/`drift`, no ownership tracking — see the
-  Configuration reference in README. Scroll depth, element visibility, video, and AMP variables are
-  not yet covered.
+- Built-in variables — **done**. The click/page/form/error/history/debug set, and since 2026-12-22
+  scroll depth, element visibility and video (`gtm.builtInVariables` in config), enable-only through
+  `plan`/`apply`/`drift`, no ownership tracking — see the Configuration reference in README. AMP
+  variables are left out: a web container rejects them.
 - Trigger types — **done**. Page view, DOM ready, window loaded, click (all elements and links),
   form submission, scroll depth, element visibility, timer, history change, JavaScript error, custom
   event with regex matching, trigger groups. Bare types (`pageview`, `domReady`, `windowLoaded`,
@@ -175,11 +174,12 @@ and gallery tags, and custom templates.
   since both fields resolve through the same generic trigger-id helper.
 - Variable types — **done**. Constant, custom JavaScript, lookup table, regex table, URL, cookie,
   DOM element, JavaScript variable, auto-event variables, Google tag settings.
-- Tag types — **partly done**. Custom HTML and custom image are covered. Conversion linker and
-  community-gallery templates are not: conversion linker's live payload (`vendorTemplate.parameter`)
-  needs real Floodlight advertiser/group/activity ids that this sandbox container doesn't have, and
-  community-gallery templates need a published gallery template's own parameter schema — neither
-  could be live-verified, so per this file's own header they weren't guessed at.
+- Tag types — **partly done**. Custom HTML, custom image and conversion linker are covered.
+  Conversion linker (`gclidw`) was checked against the sandbox on 2026-12-22: its payload has
+  `enableCrossDomain`, `linkerDomains` and `enableUrlPassthrough`, no Floodlight ids, contrary to
+  what this item said before. Community-gallery templates are not covered: they need a published
+  gallery template's own parameter schema, which could not be live-verified, so it wasn't guessed
+  at.
 - Tag firing behavior — **done**. Priority, once-per-event/page/unlimited, scheduling
   (`scheduleStart`/`scheduleEnd`), and tag sequencing (`setupTags`/`teardownTags`, cross-referenced
   and dependency-ordered like `trigger`/`exceptTrigger`). "Once per ever" isn't a GTM firing option —

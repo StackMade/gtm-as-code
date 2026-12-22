@@ -77,6 +77,11 @@ gtm:
       measurementId: G-IDEMPOTENT1
       trigger: ["Initialization - All Pages"]
       consent: { status: notNeeded }
+    idem linker:
+      type: conversionLinker
+      linkerDomains: [example.com, example.org]
+      urlPassthrough: true
+      trigger: ["All Pages"]
     idem pixel:
       type: customImage
       url: https://example.com/pixel.gif

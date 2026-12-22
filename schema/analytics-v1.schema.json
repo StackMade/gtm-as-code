@@ -632,7 +632,7 @@
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["customHtml", "customImage", "ga4Event", "googleTag"]
+          "enum": ["customHtml", "customImage", "conversionLinker", "ga4Event", "googleTag"]
         },
         "trigger": {
           "type": "array",
