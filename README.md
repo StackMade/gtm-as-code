@@ -455,6 +455,8 @@ Guards:
   because the check can't run. Impersonate a service account instead.
 - A GTM account administrator can't be managed here, listed or not. `plan` fails naming the email,
   because a container permission doesn't limit an administrator.
+- A managed GA4 user with more than one access binding on the property fails `plan`. Changing or
+  revoking one binding would leave the other in place, so remove the extra one in GA4 first.
 - Removing the whole `access:` block while `.analytics/state.json` still records users fails
   `plan`. Without the block nothing reads or revokes their access. Declare `access: {}` to plan the
   revokes.

@@ -227,6 +227,24 @@ test('plan reads only the access sections the config declares or state tracks, s
   }, { state: { 'google:ga4.accessBinding:5:gone@example.com': 'properties/5/accessBindings/2' } });
 });
 
+test('plan refuses a managed GA4 user with two bindings, listed or tracked, and ignores an unmanaged one', async (t) => {
+  const live: Live = {
+    accessBindings: [
+      { name: 'properties/5/accessBindings/1', user: 'twice@example.com', roles: ['predefinedRoles/viewer'] },
+      { name: 'properties/5/accessBindings/2', user: 'Twice@example.com', roles: ['predefinedRoles/admin'] },
+    ],
+  };
+  await withProject(t, { access: { ga4: { 'twice@example.com': 'viewer' } } }, live, async ({ opts }) => {
+    await assert.rejects(() => computePlan(opts, []), /twice@example\.com has more than one access binding on GA4 property 5/);
+  });
+  await withProject(t, { access: {} }, live, async ({ opts }) => {
+    await assert.rejects(() => computePlan(opts, []), /twice@example\.com has more than one access binding/);
+  }, { state: { 'google:ga4.accessBinding:5:twice@example.com': 'properties/5/accessBindings/1' } });
+  await withProject(t, { access: { ga4: { 'a@example.com': 'viewer' } } }, live, async ({ opts }) => {
+    assert.deepEqual(summary((await computePlan(opts, [])).changes), ['create ga4.accessBinding a@example.com']);
+  });
+});
+
 test('plan ignores an unmanaged GTM administrator', async (t) => {
   const live: Live = { userPermissions: [gtmUser(1, 'boss@example.com', [['2', 'publish']], 'admin')] };
   await withProject(t, { access: {} }, live, async ({ opts }) => {

@@ -153,7 +153,15 @@ export function readAccess(
     // Group bindings have no `user`; this tool manages users only.
     if (!binding.user || !binding.name) continue;
     const email = binding.user.toLowerCase();
-    if (live.ga4ByEmail[email]) continue;
+    if (live.ga4ByEmail[email]) {
+      if (!ga4Managed.has(email)) continue;
+      // Writing or deleting only one of them would report success and leave the other's access in place.
+      throw new Error(
+        `${email} has more than one access binding on GA4 property ${config.google.ga4.propertyId}. access: manages one binding ` +
+          'per user, so a change or revoke here would leave the other in place. Remove the extra access in GA4 (Admin -> ' +
+          'Property access management), then run plan again.',
+      );
+    }
     live.ga4ByEmail[email] = binding;
     if (!ga4Managed.has(email)) continue;
     const roles = (binding.roles ?? []).map((role) => (role.startsWith(ROLE_PREFIX) ? role.slice(ROLE_PREFIX.length) : role)).sort();
