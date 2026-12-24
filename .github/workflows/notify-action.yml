@@ -19,8 +19,10 @@ jobs:
           GH_TOKEN: ${{ secrets.ACTION_REPO_DISPATCH_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
-          # The companion repo pins whatever it is sent, so refuse a version npm does not have.
+          # The companion repo pins whatever it is sent, so refuse a version npm does not have, or
+          # lists but does not serve yet.
           npm view "@stackmade/gtm-as-code@$VERSION" version | grep -Fx -- "$VERSION"
+          npm pack --silent --prefer-online "@stackmade/gtm-as-code@$VERSION"
           gh api repos/StackMade/gtm-as-code-action/dispatches \
             -f event_type=cli-released \
             -f "client_payload[version]=$VERSION"

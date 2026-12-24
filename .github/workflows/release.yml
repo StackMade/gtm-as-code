@@ -102,6 +102,18 @@ jobs:
     if: needs.publish.outputs.published == 'true'
     permissions: {}
     steps:
+      # npm can take minutes to serve what it just accepted, the tarball last (7 minutes for 0.12.0),
+      # and the action's v0 must not pin a version nobody can install yet.
+      - name: Wait until npm serves the version
+        env:
+          VERSION: ${{ fromJSON(needs.publish.outputs.published-packages)[0].version }}
+        run: |
+          for _ in {1..80}; do
+            if npm pack --silent --prefer-online "@stackmade/gtm-as-code@$VERSION"; then exit 0; fi
+            sleep 15
+          done
+          echo "::error::npm does not serve $VERSION after 20 minutes. Re-run failed jobs once it does."
+          exit 1
       - name: Notify companion action
         env:
           GH_TOKEN: ${{ secrets.ACTION_REPO_DISPATCH_TOKEN }}
