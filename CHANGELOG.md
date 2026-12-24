@@ -1,5 +1,32 @@
 # @stackmade/gtm-as-code
 
+## 0.12.0
+
+### Minor Changes
+
+- 1bb32d5: An `access:` block manages who can use the config's GTM container and GA4 property. `access.gtm` sets a user's permission on this container only (`read`, `edit`, `approve` or `publish`), and `access.ga4` sets a user's predefined roles on this property only. `plan`, `drift` and `apply` show each user as a `gtm.userPermission` or `ga4.accessBinding` resource. Only users listed in the block, or granted by an earlier apply, are ever changed. Revoking access needs the new `apply --allow-revoke-access` flag on top of `--allow-destroy`. The identity gtm-code runs as can't be listed, GTM account administrators are refused, and a config with `access:` needs credentials that name a service account. Configs without `access:` request the same scopes as before. This has been tested against mocked clients only and has not been checked against the live Google APIs yet.
+- 598dcad: `gtm.builtInVariables` accepts the scroll depth, element visibility and video built-in variables, under the names the GTM UI shows (`Scroll Depth Threshold`, `Percent Visible`, `Video Status` and so on). Each was checked against a real container. AMP variables stay unsupported, because a web container rejects them.
+- a0a5334: GTM tags can have `type: conversionLinker`, GTM's Conversion Linker. `linkerDomains` turns on cross-domain linking for the listed domains, and `urlPassthrough: true` turns on URL passthrough. The payload was checked against a real container.
+- 5aff0c7: Community-gallery templates can be managed from config. `gtm.templates.<key>` names a gallery repository and a commit sha listed in its `metadata.yaml`, and needs `acknowledgePermissions: true`, because importing a template grants it the permissions it declares. A tag with `type: template` and `template: <key>` passes GTM's own `parameter` list through. `apply` imports the template before the tags that use it and deletes it after them. Templates are tracked in `.analytics/state.json` by `templateId`, since GTM gives a template no field to stamp, and a template nobody recorded is never touched. A changed `version` fails `plan`: upgrade the template in the GTM UI, then set `version` to match. Templates from a `.tpl` file are not supported.
+- dcb254f: Publish a JSON Schema for `analytics.yaml` at `schema/analytics-v1.schema.json`, so editors with the YAML language server can complete and validate the config. `gtm-code init` now writes the `# yaml-language-server: $schema=...` comment as the first line of the generated file.
+- db460ae: A `moved:` block renames a resource in place. List `{ kind, from, to }` after changing a config key, and `plan` shows one update, marked as a rename, where it used to show a delete and a create. `plan --format json` adds `movedFrom` to such an update. Key events, calculated metrics and event create rules can't be renamed, because GA4 does not let their id change.
+
+### Patch Changes
+
+- 8103cba: `plan` stops when a GA4 user managed by `access:` has more than one access binding on the property. Before this, only the first binding was read, so a revoke could report success and leave the user with access.
+- f7c37d8: `plan` reads GTM user permissions or GA4 access bindings only for a section of `access:` that lists users or that state still tracks, so a config managing only GTM users no longer needs the GA4 Administrator role. A denied user-management call now says it needs the Administrator role, including GTM's NOT_FOUND answer to a non-administrator, instead of asking for Edit access or suggesting a wrong id.
+- ff2207e: A config with a newer `version` than this release reads now fails on the version, with a message to upgrade `@stackmade/gtm-as-code`, before any of its keys is checked. It used to fail on the first key it did not know.
+- f4fdee2: Fix updates that `plan` reported on every run although nothing had changed: every GTM folder, every tag without `exceptTrigger`, every `googleTag` without `configParameters`, and every GA4 custom metric whose `measurementUnit` was left out or written in upper case. Creating a GA4 custom metric now sends its scope, which GA4 requires; before, the create failed with `INVALID_ARGUMENT`.
+- 97395bc: A rename through `moved:` is now written in dependency order with the creates, so a tag created in the same `apply` can use a trigger or variable under its new name. A gallery template key can track one template instance per workspace: importing it in a second workspace of the same container no longer drops the first workspace's id from `.analytics/state.json`.
+- dc4d531: Fixes found in review:
+
+  - `plan` refuses an `access:` config whose `.analytics/state.json` records the identity gtm-code runs as, so a revoke can't remove its own access after a credential rotation.
+  - An `apply` with no changes and no `access:` no longer takes the state lock or creates `.analytics/`.
+  - `exceptTrigger: []`, an empty `configParameters` on a Google tag, `urlPassthrough: false` and empty `linkerDomains` read as absent instead of planning an update on every run. `urlPassthrough` must be a boolean, and `linkerDomains` may be a comma-separated string.
+  - Folders compare only `protected`, so a `name` written by an older `pull` no longer plans an update on every run.
+  - A full `pull` keeps the config's gallery templates and template tags instead of dropping them, which would have planned their deletion.
+  - The JSON Schema requires `key` on top-level and `map` template parameters, and accepts a `${VAR}` reference as a template `version`.
+
 ## 0.11.5
 
 ### Patch Changes
