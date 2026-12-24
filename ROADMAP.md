@@ -158,13 +158,12 @@ in 0.4.
 
 Before this milestone the tool covered one variable type, one trigger type and two tag types, so
 most real containers could not be expressed at all. Items were ordered by how many containers each
-unlocks. Three stay open and are marked below: the remaining built-in variables, conversion linker
-and gallery tags, and custom templates.
+unlocks. One stays open and is marked below: custom templates from a `.tpl` file.
 
-- Built-in variables — **done**. The click/page/form/error/history/debug set (`gtm.builtInVariables`
-  in config), enable-only through `plan`/`apply`/`drift`, no ownership tracking — see the
-  Configuration reference in README. Scroll depth, element visibility, video, and AMP variables are
-  not yet covered.
+- Built-in variables — **done**. The click/page/form/error/history/debug set, and since 2026-12-22
+  scroll depth, element visibility and video (`gtm.builtInVariables` in config), enable-only through
+  `plan`/`apply`/`drift`, no ownership tracking — see the Configuration reference in README. AMP
+  variables are left out: a web container rejects them.
 - Trigger types — **done**. Page view, DOM ready, window loaded, click (all elements and links),
   form submission, scroll depth, element visibility, timer, history change, JavaScript error, custom
   event with regex matching, trigger groups. Bare types (`pageview`, `domReady`, `windowLoaded`,
@@ -175,11 +174,13 @@ and gallery tags, and custom templates.
   since both fields resolve through the same generic trigger-id helper.
 - Variable types — **done**. Constant, custom JavaScript, lookup table, regex table, URL, cookie,
   DOM element, JavaScript variable, auto-event variables, Google tag settings.
-- Tag types — **partly done**. Custom HTML and custom image are covered. Conversion linker and
-  community-gallery templates are not: conversion linker's live payload (`vendorTemplate.parameter`)
-  needs real Floodlight advertiser/group/activity ids that this sandbox container doesn't have, and
-  community-gallery templates need a published gallery template's own parameter schema — neither
-  could be live-verified, so per this file's own header they weren't guessed at.
+- Tag types — **partly done**. Custom HTML, custom image and conversion linker are covered.
+  Conversion linker (`gclidw`) was checked against the sandbox on 2026-12-22: its payload has
+  `enableCrossDomain`, `linkerDomains` and `enableUrlPassthrough`, no Floodlight ids, contrary to
+  what this item said before. Community-gallery templates followed: `gtm.templates` imports one
+  by commit sha, tracks it in `.analytics/state.json`, and a `type: template` tag passes GTM's own
+  parameter list through. The import call and the tag's `cvt_<galleryTemplateId>` type were probed
+  against the sandbox on 2026-12-22.
 - Tag firing behavior — **done**. Priority, once-per-event/page/unlimited, scheduling
   (`scheduleStart`/`scheduleEnd`), and tag sequencing (`setupTags`/`teardownTags`, cross-referenced
   and dependency-ordered like `trigger`/`exceptTrigger`). "Once per ever" isn't a GTM firing option —
@@ -197,7 +198,7 @@ and gallery tags, and custom templates.
   `firingTriggerId` set to either succeeds and reads back correctly). "Consent Initialization - All
   Pages" is a known third built-in trigger whose numeric id couldn't be confirmed through the API
   this way and isn't guessed at.
-- Custom templates. Managing template code as files in the repo, which is where sandboxed JavaScript
+- Custom templates from a `.tpl` file. Managing template code as files in the repo, which is where sandboxed JavaScript
   belongs anyway. **Blocked, not a skipped-on-purpose gap like conversion linker.** The `templates`
   collection itself works fine (live-verified: `POST .../templates` with a `templateData` string in
   GTM's own `.tpl` export format returns a `templateId`), but attaching a tag to a template failed
@@ -445,21 +446,31 @@ share one threat model: a pull request changes files that a workflow then feeds 
 
 ## Next: access as code
 
-GTM user permissions and GA4 access bindings, moved out of 0.9 and not started. A mistake here
-becomes a security incident rather than a wrong tag, so this gets its own milestone and its own
-guards.
+GTM user permissions and GA4 access bindings, moved out of 0.9. A mistake here becomes a security
+incident rather than a wrong tag, so this gets its own milestone and its own guards.
+
+Built, awaiting a live check. The `access:` block plans and applies a permission on this config's
+container and a role binding on this config's property, per user, with mocked-client tests only.
+Guards: revoking needs `--allow-revoke-access`, the running identity can't be listed, GTM account
+administrators are refused, and dropping the block while state still tracks users fails `plan`.
+Before release it needs one run against the sandbox container and property: grant, change, and
+revoke a test user in each.
 
 ## 1.0
 
 Stability, not features.
 
-- Config schema versioning and `gtm-code migrate` between versions.
-- Rename support: a way to say "this id used to be called that" so a rename is an update rather than
-  a destroy-and-create.
+- Config schema versioning and `gtm-code migrate` between versions. The policy is set: `version`
+  goes up only on a breaking format change, and an older CLI now asks for an upgrade when it meets
+  a newer file. `migrate` is written together with version 2, since until then there is nothing to
+  migrate.
+- Rename support: done. A `moved:` entry says "this id used to be called that", so a rename is an
+  update rather than a destroy-and-create.
 - In the companion `gtm-as-code-action` repository, a GitHub Marketplace listing and a
   `workflow_call` reusable workflow wrapping the action for callers who want the job-level form.
-- Documented API stability guarantees for the config schema and, if one is exposed by then, the
-  programmatic entry point.
+- Documented API stability guarantees: done, see README's Stability section. There is no
+  programmatic entry point, so the guarantees cover the config, `plan`'s JSON and exit codes,
+  commands and flags, and the ownership stamps.
 
 ## After 1.0
 

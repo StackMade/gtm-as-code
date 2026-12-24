@@ -27,15 +27,19 @@ function key(resource: Resource): string {
   return `${resource.type}:${resource.id}`;
 }
 
-export function diff(desired: Resource[], remote: Resource[]): Change[] {
+/** `movedFrom` (`type:newId` -> old id) turns a renamed resource into an update even when nothing else changed. */
+export function diff(desired: Resource[], remote: Resource[], movedFrom?: ReadonlyMap<string, string>): Change[] {
   const remoteByKey = new Map(remote.map((resource) => [key(resource), resource]));
   const desiredKeys = new Set(desired.map(key));
   const changes: Change[] = [];
 
   for (const after of desired) {
     const before = remoteByKey.get(key(after));
+    const from = movedFrom?.get(key(after));
     if (!before) {
       changes.push({ operation: 'create', resource: after });
+    } else if (from !== undefined) {
+      changes.push({ operation: 'update', before, after, movedFrom: from });
     } else if (!deepEqual(before.desiredState, after.desiredState)) {
       changes.push({ operation: 'update', before, after });
     }

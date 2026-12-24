@@ -151,3 +151,42 @@ test('mergeResourceIntoConfig leaves unrelated env-placeholder values in the raw
 
   assert.equal((next.google as { gtm: { accountId: string } }).gtm.accountId, '${GTM_ACCOUNT_ID}');
 });
+
+test('pull --from-export keeps the gallery templates and template tags the config declares', async (t) => {
+  const { mkdtempSync, writeFileSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { parse } = await import('yaml');
+  const { pull } = await import('./pull.js');
+  const dir = mkdtempSync(join(tmpdir(), 'gtm-pull-'));
+  const config = join(dir, 'analytics.yaml');
+  writeFileSync(
+    config,
+    `version: 1
+project: { name: test }
+google: { gtm: { accountId: "1", containerId: "2" }, ga4: { propertyId: "3" } }
+gtm:
+  templates:
+    consent-mode:
+      gallery: { owner: o, repository: r, version: ${'a'.repeat(40)} }
+      acknowledgePermissions: true
+  triggers:
+    init: { type: consentInit }
+  tags:
+    consent default:
+      type: template
+      template: consent-mode
+      parameter: [{ type: template, key: command, value: default }]
+      trigger: [init]
+    old html: { type: customHtml, html: "<script></script>", trigger: [init] }
+`,
+  );
+  const exportFile = join(dir, 'export.json');
+  writeFileSync(exportFile, JSON.stringify({ exportFormatVersion: 2, containerVersion: { tag: [], trigger: [] } }));
+  t.mock.method(console, 'log', () => {});
+  const out = join(dir, 'pulled.yaml');
+  await pull({ config, fromExport: exportFile, out, verbose: false, quiet: false, format: 'text' } as never);
+  const written = parse(readFileSync(out, 'utf8'));
+  assert.deepEqual(Object.keys(written.gtm.templates), ['consent-mode']);
+  assert.deepEqual(Object.keys(written.gtm.tags), ['consent default']);
+});

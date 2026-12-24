@@ -11,7 +11,7 @@ function baseConfig(overrides: Partial<AnalyticsConfig>): AnalyticsConfig {
     project: { name: 'test' },
     google: { gtm: { accountId: '1', containerId: '1' }, ga4: { propertyId: '1' } },
     events: {},
-    gtm: { variables: {}, triggers: {}, tags: {}, folders: {}, builtInVariables: [], environments: {} },
+    gtm: { variables: {}, triggers: {}, tags: {}, folders: {}, builtInVariables: [], environments: {}, templates: {} },
     ga4: { dimensions: {}, metrics: {}, keyEvents: {}, audiences: {}, eventCreateRules: {}, eventEditRules: {}, calculatedMetrics: {}, channelGroups: {}, measurementProtocolSecrets: {}, },
     ...overrides,
   };
@@ -73,6 +73,7 @@ test('explicit gtm primitive with the same id as a derived one wins (escape hatc
       folders: {},
       builtInVariables: [],
       environments: {},
+      templates: {},
     },
   });
 
@@ -161,4 +162,12 @@ test('toResources flattens a compiled config into the generic Resource model', (
   const tag = resources.find((resource) => resource.id === 'generate_lead' && resource.type === 'gtm.tag');
   assert.ok(tag);
   assert.equal(tag?.provider, 'google');
+});
+
+test('a folder compares as {} or { protected: true }, whatever else an older pull wrote', () => {
+  const config = baseConfig({
+    gtm: { variables: {}, triggers: {}, tags: {}, folders: { Consent: { name: 'Consent' }, Ads: { protected: true } }, builtInVariables: [], environments: {}, templates: {} },
+  });
+  const folders = toResources(config).filter((r) => r.type === 'gtm.folder');
+  assert.deepEqual(folders.map((r) => [r.id, r.desiredState]), [['Consent', {}], ['Ads', { protected: true }]]);
 });

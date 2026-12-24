@@ -3,7 +3,13 @@ import { locateLine, locateFile, type ParsedConfig } from './parser.js';
 import { closestMatch } from './suggest.js';
 import { BUILT_IN_VARIABLE_NAMES } from '../providers/google/gtm/builtin-variables.js';
 import { BUILT_IN_TRIGGERS, BUILT_IN_TRIGGER_NAMES } from '../providers/google/gtm/builtin-triggers.js';
-import { SUPPORTED_GTM_TYPES, TRIGGER_FILTER_OPERATORS, type TriggerFilterCondition } from '../providers/google/gtm/mapping.js';
+import {
+  canonicalParameters,
+  SUPPORTED_GTM_TYPES,
+  TRIGGER_FILTER_OPERATORS,
+  type GtmParam,
+  type TriggerFilterCondition,
+} from '../providers/google/gtm/mapping.js';
 
 export interface EventParameterDef {
   /** `items` is GA4's ecommerce item array (view_item, add_to_cart, purchase, ...). */
@@ -45,6 +51,10 @@ export interface TagDef extends ResourceDef {
   teardownTags?: string[];
   /** Consent this tag requires before firing (GTM's `consentSettings`). */
   consent?: ConsentDef;
+  /** `type: template` only: the `gtm.templates` key the tag is built from. */
+  template?: string;
+  /** `type: template` only: GTM's own parameter list, passed through in canonical order. */
+  parameter?: GtmParam[];
 }
 
 export interface DimensionDef {
@@ -220,6 +230,45 @@ export interface GtmEnvironmentDef {
   protected?: boolean;
 }
 
+/** A community-gallery template, imported by sha and tracked in `.analytics/state.json`. */
+export interface GtmTemplateDef {
+  gallery: { owner: string; repository: string; version: string };
+  /** Importing grants the template the permissions it declares, so config has to say so. Always `true`. */
+  acknowledgePermissions: true;
+}
+
+/** One rename: the live `kind` resource called `from` is the one config now calls `to`. */
+export interface MoveDef {
+  kind: MovableKind;
+  from: string;
+  to: string;
+}
+
+/** Kinds whose id is a mutable name in GTM or GA4, so a rename can be an update. */
+export const MOVABLE_KINDS = [
+  'gtm.folder',
+  'gtm.variable',
+  'gtm.trigger',
+  'gtm.tag',
+  'gtm.environment',
+  // Only the state entry changes: GTM never sees the key.
+  'gtm.template',
+  'ga4.dimension',
+  'ga4.metric',
+  'ga4.audience',
+  'ga4.eventEditRule',
+  'ga4.channelGroup',
+  'ga4.measurementProtocolSecret',
+] as const;
+export type MovableKind = (typeof MOVABLE_KINDS)[number];
+/** Kinds whose id is immutable in GA4: a new id is a new object, whatever config says. */
+const IMMOVABLE_KINDS: Record<string, string> = {
+  'ga4.keyEvent': 'a key event is identified by its eventName, which GA4 does not let you change',
+  'ga4.calculatedMetric': 'a calculated metric is identified by its calculatedMetricId, which GA4 does not let you change',
+  'ga4.eventCreateRule': 'an event create rule is identified by its destinationEvent, which apply does not update',
+};
+export const MOVE_KEYS = ['kind', 'from', 'to'];
+
 export interface AnalyticsConfig {
   version: 1;
   project: { name: string };
@@ -235,6 +284,7 @@ export interface AnalyticsConfig {
     folders: Record<string, unknown>;
     builtInVariables: string[];
     environments: Record<string, GtmEnvironmentDef>;
+    templates: Record<string, GtmTemplateDef>;
   };
   ga4: {
     dimensions: Record<string, DimensionDef>;
@@ -255,18 +305,46 @@ export interface AnalyticsConfig {
     /** Stream-scoped, like `eventCreateRules`/`eventEditRules` — requires `streamWebsiteUrl`. */
     measurementProtocolSecrets: Record<string, unknown>;
   };
+  /** Pending renames, see `MoveDef`. Absent when the config has no `moved:` block. */
+  moved?: MoveDef[];
+  /** Who has access to this config's container and property. Absent when the config has no `access:` block. */
+  access?: AccessDef;
+}
+
+/** Emails are lower-cased. GA4 roles are short names, sorted, without the `predefinedRoles/` prefix. */
+export interface AccessDef {
+  gtm: Record<string, GtmAccessPermission>;
+  ga4: Record<string, Ga4AccessRole[]>;
 }
 
 type Json = Record<string, unknown>;
 
-const TOP_LEVEL_KEYS = ['version', 'project', 'google', 'events', 'gtm', 'ga4'];
-const EVENT_KEYS = ['description', 'keyEvent', 'parameters', 'consent'];
-const PARAMETER_KEYS = ['type', 'dimension', 'optional'];
-const PARAMETER_TYPES = ['string', 'number', 'boolean', 'items'] as const;
-const DIMENSION_KEYS = ['scope', 'parameter', 'protected'];
-const METRIC_KEYS = ['scope', 'parameter', 'measurementUnit', 'protected'];
-const SCOPES = ['event', 'user'] as const;
-const GA4_TOP_LEVEL_KEYS = [
+export const TOP_LEVEL_KEYS = ['version', 'project', 'google', 'events', 'gtm', 'ga4', 'moved', 'access'];
+export const ACCESS_KEYS = ['gtm', 'ga4'];
+/** Container permissions `access.gtm` may grant. `noAccess` is expressed by leaving the user out. */
+export const GTM_ACCESS_PERMISSIONS = ['read', 'edit', 'approve', 'publish'] as const;
+export type GtmAccessPermission = (typeof GTM_ACCESS_PERMISSIONS)[number];
+/** GA4 predefined roles, as `predefinedRoles/<name>` minus the prefix. */
+export const GA4_ACCESS_ROLES = ['viewer', 'analyst', 'editor', 'admin', 'no-cost-data', 'no-revenue-data'] as const;
+export type Ga4AccessRole = (typeof GA4_ACCESS_ROLES)[number];
+/** Deliberately loose: Google checks the address itself, this only catches a typo or a non-email key. */
+export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const PROJECT_KEYS = ['name'];
+export const GOOGLE_KEYS = ['gtm', 'ga4'];
+export const GOOGLE_GTM_KEYS = ['accountId', 'containerId', 'workspace'];
+export const GOOGLE_GA4_KEYS = ['propertyId', 'measurementId'];
+export const GTM_TOP_LEVEL_KEYS = ['variables', 'triggers', 'tags', 'folders', 'builtInVariables', 'environments', 'templates'];
+export const GTM_TEMPLATE_KEYS = ['gallery', 'acknowledgePermissions'];
+export const GTM_TEMPLATE_GALLERY_KEYS = ['owner', 'repository', 'version'];
+export const CONSENT_KEYS = ['status', 'types'];
+export const CONSENT_STATUSES = ['needed', 'notNeeded'] as const;
+export const EVENT_KEYS = ['description', 'keyEvent', 'parameters', 'consent'];
+export const PARAMETER_KEYS = ['type', 'dimension', 'optional'];
+export const PARAMETER_TYPES = ['string', 'number', 'boolean', 'items'] as const;
+export const DIMENSION_KEYS = ['scope', 'parameter', 'protected'];
+export const METRIC_KEYS = ['scope', 'parameter', 'measurementUnit', 'protected'];
+export const SCOPES = ['event', 'user'] as const;
+export const GA4_TOP_LEVEL_KEYS = [
   'dimensions',
   'metrics',
   'keyEvents',
@@ -283,16 +361,16 @@ const GA4_TOP_LEVEL_KEYS = [
   'measurementProtocolSecrets',
 ];
 /** `RETENTION_DURATION_UNSPECIFIED` is not a settable value, so it's excluded here. */
-const RETENTION_DURATIONS = ['TWO_MONTHS', 'FOURTEEN_MONTHS', 'TWENTY_SIX_MONTHS', 'THIRTY_EIGHT_MONTHS', 'FIFTY_MONTHS'] as const;
+export const RETENTION_DURATIONS = ['TWO_MONTHS', 'FOURTEEN_MONTHS', 'TWENTY_SIX_MONTHS', 'THIRTY_EIGHT_MONTHS', 'FIFTY_MONTHS'] as const;
 /** `GOOGLE_SIGNALS_STATE_UNSPECIFIED` is not a settable value; `*_CONSENT_*` values are output-only. */
-const GOOGLE_SIGNALS_STATES = ['GOOGLE_SIGNALS_ENABLED', 'GOOGLE_SIGNALS_DISABLED'] as const;
+export const GOOGLE_SIGNALS_STATES = ['GOOGLE_SIGNALS_ENABLED', 'GOOGLE_SIGNALS_DISABLED'] as const;
 /**
  * Only the current values were confirmed live (2026-08-31); the full enum sets weren't, so these
  * are validated as plain strings and passed through, like `measurementProtocolSecrets.displayName`,
  * rather than `requireEnum`'d against a guessed list.
  */
-const ATTRIBUTION_SETTINGS_KEYS = ['reportingAttributionModel', 'acquisitionConversionEventLookbackWindow', 'otherConversionEventLookbackWindow'];
-const ENHANCED_MEASUREMENT_KEYS = [
+export const ATTRIBUTION_SETTINGS_KEYS = ['reportingAttributionModel', 'acquisitionConversionEventLookbackWindow', 'otherConversionEventLookbackWindow'];
+export const ENHANCED_MEASUREMENT_KEYS = [
   'scrollsEnabled',
   'outboundClicksEnabled',
   'siteSearchEnabled',
@@ -300,27 +378,31 @@ const ENHANCED_MEASUREMENT_KEYS = [
   'fileDownloadsEnabled',
   'formInteractionsEnabled',
 ];
-const AUDIENCE_KEYS = ['description', 'membershipDurationDays', 'eventTrigger', 'exclusionDurationMode', 'filterClauses', 'protected'];
-const AUDIENCE_EVENT_TRIGGER_KEYS = ['eventName', 'logCondition'];
-const AUDIENCE_LOG_CONDITIONS = ['AUDIENCE_JOINED', 'AUDIENCE_MEMBERSHIP_RENEWED'] as const;
-const AUDIENCE_EXCLUSION_DURATION_MODES = ['EXCLUDE_TEMPORARILY', 'EXCLUDE_PERMANENTLY'] as const;
-const AUDIENCE_CLAUSE_TYPES = ['INCLUDE', 'EXCLUDE'] as const;
-const AUDIENCE_FILTER_SCOPES = [
+export const AUDIENCE_KEYS = ['description', 'membershipDurationDays', 'eventTrigger', 'exclusionDurationMode', 'filterClauses', 'protected'];
+export const AUDIENCE_EVENT_TRIGGER_KEYS = ['eventName', 'logCondition'];
+export const AUDIENCE_LOG_CONDITIONS = ['AUDIENCE_JOINED', 'AUDIENCE_MEMBERSHIP_RENEWED'] as const;
+export const AUDIENCE_EXCLUSION_DURATION_MODES = ['EXCLUDE_TEMPORARILY', 'EXCLUDE_PERMANENTLY'] as const;
+export const AUDIENCE_CLAUSE_TYPES = ['INCLUDE', 'EXCLUDE'] as const;
+export const AUDIENCE_FILTER_SCOPES = [
   'AUDIENCE_FILTER_SCOPE_WITHIN_SAME_EVENT',
   'AUDIENCE_FILTER_SCOPE_WITHIN_SAME_SESSION',
   'AUDIENCE_FILTER_SCOPE_ACROSS_ALL_SESSIONS',
 ] as const;
-const AUDIENCE_FILTER_CLAUSE_KEYS = ['clauseType', 'scope', 'filter'];
-const AUDIENCE_FILTER_EXPRESSION_KEYS = ['and', 'or', 'not', 'dimensionOrMetric', 'event'] as const;
-const AUDIENCE_DIMENSION_OR_METRIC_FILTER_KEYS = ['fieldName', 'atAnyPointInTime', 'inAnyNDayPeriod', 'string', 'inList', 'numeric', 'between'];
-const AUDIENCE_ONE_FILTER_KEYS = ['string', 'inList', 'numeric', 'between'] as const;
-const AUDIENCE_STRING_MATCH_TYPES = ['EXACT', 'BEGINS_WITH', 'ENDS_WITH', 'CONTAINS', 'FULL_REGEXP'] as const;
-const AUDIENCE_NUMERIC_OPERATIONS = ['EQUAL', 'LESS_THAN', 'GREATER_THAN'] as const;
-const AUDIENCE_EVENT_FILTER_KEYS = ['eventName', 'parameterFilter'];
-const MATCHING_CONDITION_KEYS = ['field', 'comparisonType', 'value', 'negated'];
+export const AUDIENCE_FILTER_CLAUSE_KEYS = ['clauseType', 'scope', 'filter'];
+export const AUDIENCE_FILTER_EXPRESSION_KEYS = ['and', 'or', 'not', 'dimensionOrMetric', 'event'] as const;
+export const AUDIENCE_DIMENSION_OR_METRIC_FILTER_KEYS = ['fieldName', 'atAnyPointInTime', 'inAnyNDayPeriod', 'string', 'inList', 'numeric', 'between'];
+export const AUDIENCE_ONE_FILTER_KEYS = ['string', 'inList', 'numeric', 'between'] as const;
+export const AUDIENCE_STRING_MATCH_TYPES = ['EXACT', 'BEGINS_WITH', 'ENDS_WITH', 'CONTAINS', 'FULL_REGEXP'] as const;
+export const AUDIENCE_NUMERIC_OPERATIONS = ['EQUAL', 'LESS_THAN', 'GREATER_THAN'] as const;
+export const AUDIENCE_STRING_FILTER_KEYS = ['matchType', 'value', 'caseSensitive'];
+export const AUDIENCE_IN_LIST_FILTER_KEYS = ['values', 'caseSensitive'];
+export const AUDIENCE_NUMERIC_FILTER_KEYS = ['operation', 'value'];
+export const AUDIENCE_BETWEEN_FILTER_KEYS = ['from', 'to'];
+export const AUDIENCE_EVENT_FILTER_KEYS = ['eventName', 'parameterFilter'];
+export const MATCHING_CONDITION_KEYS = ['field', 'comparisonType', 'value', 'negated'];
 /** `COMPARISON_TYPE_UNSPECIFIED` is not a settable value; `REGULAR_EXPRESSION*` are web-stream only,
  *  not enforced here since a mismatch surfaces as GA4's own error on apply. */
-const COMPARISON_TYPES = [
+export const COMPARISON_TYPES = [
   'EQUALS',
   'EQUALS_CASE_INSENSITIVE',
   'CONTAINS',
@@ -336,44 +418,59 @@ const COMPARISON_TYPES = [
   'REGULAR_EXPRESSION',
   'REGULAR_EXPRESSION_CASE_INSENSITIVE',
 ] as const;
-const PARAMETER_MUTATION_KEYS = ['parameter', 'parameterValue'];
-const EVENT_CREATE_RULE_KEYS = ['eventConditions', 'sourceCopyParameters', 'parameterMutations'];
-const EVENT_EDIT_RULE_KEYS = ['eventConditions', 'parameterMutations'];
+export const PARAMETER_MUTATION_KEYS = ['parameter', 'parameterValue'];
+export const EVENT_CREATE_RULE_KEYS = ['eventConditions', 'sourceCopyParameters', 'parameterMutations'];
+export const EVENT_EDIT_RULE_KEYS = ['eventConditions', 'parameterMutations'];
 /** Confirmed live 2026-08-29: `metricUnit` is mutable via PATCH, not immutable as the docs' silence
  *  on the point might suggest. Excludes `METRIC_UNIT_UNSPECIFIED`. */
-const METRIC_UNITS = ['STANDARD', 'CURRENCY', 'FEET', 'MILES', 'METERS', 'KILOMETERS', 'MILLISECONDS', 'SECONDS', 'MINUTES', 'HOURS'] as const;
-const CALCULATED_METRIC_KEYS = ['displayName', 'metricUnit', 'formula', 'description'];
-const CHANNEL_GROUP_KEYS = ['description', 'groupingRule', 'primary', 'protected'];
-const GROUPING_RULE_KEYS = ['displayName', 'expression'];
-const CHANNEL_GROUP_FILTER_EXPRESSION_KEYS = ['and', 'or', 'not', 'filter'] as const;
-const CHANNEL_GROUP_FILTER_KEYS = ['fieldName', 'string', 'inList'];
-const CHANNEL_GROUP_ONE_FILTER_KEYS = ['string', 'inList'] as const;
-const CHANNEL_GROUP_STRING_FILTER_KEYS = ['matchType', 'value'];
-const CHANNEL_GROUP_IN_LIST_KEYS = ['values'];
+export const METRIC_UNITS = ['STANDARD', 'CURRENCY', 'FEET', 'MILES', 'METERS', 'KILOMETERS', 'MILLISECONDS', 'SECONDS', 'MINUTES', 'HOURS'] as const;
+export const CALCULATED_METRIC_KEYS = ['displayName', 'metricUnit', 'formula', 'description'];
+export const CHANNEL_GROUP_KEYS = ['description', 'groupingRule', 'primary', 'protected'];
+export const GROUPING_RULE_KEYS = ['displayName', 'expression'];
+export const CHANNEL_GROUP_FILTER_EXPRESSION_KEYS = ['and', 'or', 'not', 'filter'] as const;
+export const CHANNEL_GROUP_FILTER_KEYS = ['fieldName', 'string', 'inList'];
+export const CHANNEL_GROUP_ONE_FILTER_KEYS = ['string', 'inList'] as const;
+export const CHANNEL_GROUP_STRING_FILTER_KEYS = ['matchType', 'value'];
+export const CHANNEL_GROUP_IN_LIST_KEYS = ['values'];
 /** Confirmed live 2026-08-29: unlike `AudienceDimensionOrMetricFilter`'s `stringFilter`, a channel
  *  group's `stringFilter`/`inListFilter` has no `caseSensitive` field — GA4 rejects it outright. */
-const CHANNEL_GROUP_STRING_MATCH_TYPES = ['EXACT', 'BEGINS_WITH', 'ENDS_WITH', 'CONTAINS', 'FULL_REGEXP', 'PARTIAL_REGEXP'] as const;
+export const CHANNEL_GROUP_STRING_MATCH_TYPES = ['EXACT', 'BEGINS_WITH', 'ENDS_WITH', 'CONTAINS', 'FULL_REGEXP', 'PARTIAL_REGEXP'] as const;
+
+/** The config format this release reads. It changes only on a breaking change to the format. */
+export const CONFIG_VERSION = 1;
 
 export function validateConfig(parsed: ParsedConfig): AnalyticsConfig {
   const root = requireObject(parsed, parsed.data, []);
+
+  // Checked before any key: a newer format may add keys, and "unknown property" would hide the cause.
+  if (root.version !== CONFIG_VERSION) {
+    const newer = typeof root.version === 'number' && Number.isInteger(root.version) && root.version > CONFIG_VERSION;
+    fail(
+      parsed,
+      ['version'],
+      newer
+        ? [
+            { label: 'Config version', value: String(root.version) },
+            { label: 'This gtm-code reads', value: `version ${CONFIG_VERSION} only` },
+            { label: 'Fix', value: 'upgrade @stackmade/gtm-as-code to a release that reads this version' },
+          ]
+        : [
+            { label: 'Expected', value: String(CONFIG_VERSION) },
+            { label: 'Received', value: describeType(root.version) },
+          ],
+    );
+  }
   checkUnknownKeys(parsed, root, TOP_LEVEL_KEYS, []);
 
-  if (root.version !== 1) {
-    fail(parsed, ['version'], [
-      { label: 'Expected', value: '1' },
-      { label: 'Received', value: describeType(root.version) },
-    ]);
-  }
-
   const project = requireObject(parsed, root.project, ['project']);
-  checkUnknownKeys(parsed, project, ['name'], ['project']);
+  checkUnknownKeys(parsed, project, PROJECT_KEYS, ['project']);
   const projectName = requireString(parsed, project.name, ['project', 'name']);
 
   const google = requireObject(parsed, root.google, ['google']);
-  checkUnknownKeys(parsed, google, ['gtm', 'ga4'], ['google']);
+  checkUnknownKeys(parsed, google, GOOGLE_KEYS, ['google']);
 
   const gtmConfig = requireObject(parsed, google.gtm, ['google', 'gtm']);
-  checkUnknownKeys(parsed, gtmConfig, ['accountId', 'containerId', 'workspace'], ['google', 'gtm']);
+  checkUnknownKeys(parsed, gtmConfig, GOOGLE_GTM_KEYS, ['google', 'gtm']);
   const accountId = requireNumericId(parsed, gtmConfig.accountId, ['google', 'gtm', 'accountId']);
   const containerId = requireNumericId(parsed, gtmConfig.containerId, ['google', 'gtm', 'containerId']);
   const workspace =
@@ -382,7 +479,7 @@ export function validateConfig(parsed: ParsedConfig): AnalyticsConfig {
       : undefined;
 
   const ga4Config = requireObject(parsed, google.ga4, ['google', 'ga4']);
-  checkUnknownKeys(parsed, ga4Config, ['propertyId', 'measurementId'], ['google', 'ga4']);
+  checkUnknownKeys(parsed, ga4Config, GOOGLE_GA4_KEYS, ['google', 'ga4']);
   const propertyId = requireNumericId(parsed, ga4Config.propertyId, ['google', 'ga4', 'propertyId']);
   const measurementId =
     ga4Config.measurementId !== undefined
@@ -392,6 +489,8 @@ export function validateConfig(parsed: ParsedConfig): AnalyticsConfig {
   const events = validateEvents(parsed, root.events ?? {});
   const gtm = validateGtm(parsed, root.gtm ?? {});
   const ga4 = validateGa4(parsed, root.ga4 ?? {});
+  const moved = root.moved !== undefined ? validateMoved(parsed, root.moved) : undefined;
+  const access = root.access !== undefined ? validateAccess(parsed, root.access) : undefined;
 
   checkCrossReferences(parsed, gtm, ga4);
   checkConsentLint(parsed, gtm);
@@ -408,7 +507,92 @@ export function validateConfig(parsed: ParsedConfig): AnalyticsConfig {
     events,
     gtm,
     ga4,
+    ...(moved ? { moved } : {}),
+    ...(access ? { access } : {}),
   };
+}
+
+function validateAccess(parsed: ParsedConfig, raw: unknown): AccessDef {
+  const root = requireObject(parsed, raw ?? {}, ['access']);
+  checkUnknownKeys(parsed, root, ACCESS_KEYS, ['access']);
+  const gtm: Record<string, GtmAccessPermission> = {};
+  for (const [key, value] of Object.entries(requireObject(parsed, root.gtm ?? {}, ['access', 'gtm']))) {
+    const email = accessEmail(parsed, key, gtm, ['access', 'gtm']);
+    gtm[email] = requireEnum(parsed, value, GTM_ACCESS_PERMISSIONS, ['access', 'gtm', key]);
+  }
+  const ga4: Record<string, Ga4AccessRole[]> = {};
+  for (const [key, value] of Object.entries(requireObject(parsed, root.ga4 ?? {}, ['access', 'ga4']))) {
+    const email = accessEmail(parsed, key, ga4, ['access', 'ga4']);
+    const list = typeof value === 'string' ? [value] : value;
+    if (!Array.isArray(list) || list.length === 0) {
+      fail(parsed, ['access', 'ga4', key], [
+        { label: 'Expected', value: `a role or a non-empty list of roles: ${GA4_ACCESS_ROLES.join(' | ')}` },
+        { label: 'Received', value: Array.isArray(list) ? 'empty list' : describeType(value) },
+      ]);
+    }
+    const roles = list.map((role, index) => requireEnum(parsed, role, GA4_ACCESS_ROLES, ['access', 'ga4', key, String(index)]));
+    ga4[email] = [...new Set(roles)].sort();
+  }
+  return { gtm, ga4 };
+}
+
+function accessEmail(parsed: ParsedConfig, key: string, seen: Record<string, unknown>, path: string[]): string {
+  if (!EMAIL_PATTERN.test(key)) {
+    fail(parsed, [...path, key], [
+      { label: 'Expected', value: 'an email address as the key' },
+      { label: 'Received', value: key },
+    ]);
+  }
+  const email = key.toLowerCase();
+  if (email in seen) fail(parsed, [...path, key], [{ label: 'The same user twice', value: email }]);
+  return email;
+}
+
+/**
+ * Checks each entry on its own and against the others. Whether `to` is declared and `from` is gone
+ * is checked in `plan` (`checkMovedTargets`), because events compile into resources this function
+ * never sees.
+ */
+function validateMoved(parsed: ParsedConfig, raw: unknown): MoveDef[] {
+  if (!Array.isArray(raw)) {
+    fail(parsed, ['moved'], [
+      { label: 'Expected', value: 'a list of { kind, from, to }' },
+      { label: 'Received', value: describeType(raw) },
+    ]);
+  }
+  const moves = raw.map((item, index): MoveDef => {
+    const path = ['moved', String(index)];
+    const def = requireObject(parsed, item, path);
+    checkUnknownKeys(parsed, def, MOVE_KEYS, path);
+    if (typeof def.kind === 'string' && IMMOVABLE_KINDS[def.kind]) {
+      fail(parsed, [...path, 'kind'], [
+        { label: 'Cannot be renamed', value: def.kind },
+        { label: 'Why', value: IMMOVABLE_KINDS[def.kind] },
+      ]);
+    }
+    const kind = requireEnum(parsed, def.kind, MOVABLE_KINDS, [...path, 'kind']);
+    const from = requireString(parsed, def.from, [...path, 'from']);
+    const to = requireString(parsed, def.to, [...path, 'to']);
+    if (from === to) {
+      fail(parsed, [...path, 'to'], [{ label: 'Same as from', value: to }]);
+    }
+    return { kind, from, to };
+  });
+  const seen = new Set<string>();
+  for (const [index, move] of moves.entries()) {
+    for (const [side, id] of [['from', move.from], ['to', move.to]] as const) {
+      const key = `${move.kind}:${side}:${id}`;
+      if (seen.has(key)) fail(parsed, ['moved', String(index), side], [{ label: `The same ${side} twice`, value: `${move.kind} ${id}` }]);
+      seen.add(key);
+    }
+    if (moves.some((other) => other.kind === move.kind && other.to === move.from)) {
+      fail(parsed, ['moved', String(index), 'from'], [
+        { label: 'Chained rename', value: `${move.kind} ${move.from} is also the target of another entry` },
+        { label: 'Fix', value: 'move straight from the oldest name to the newest one' },
+      ]);
+    }
+  }
+  return moves;
 }
 
 export interface ConfigSummary {
@@ -491,7 +675,7 @@ function validateParameters(
 
 function validateGtm(parsed: ParsedConfig, raw: unknown): AnalyticsConfig['gtm'] {
   const container = requireObject(parsed, raw, ['gtm']);
-  checkUnknownKeys(parsed, container, ['variables', 'triggers', 'tags', 'folders', 'builtInVariables', 'environments'], ['gtm']);
+  checkUnknownKeys(parsed, container, GTM_TOP_LEVEL_KEYS, ['gtm']);
   return {
     variables: validateResourceMap(parsed, 'variable', container.variables ?? {}, ['gtm', 'variables']),
     triggers: validateResourceMap(parsed, 'trigger', container.triggers ?? {}, ['gtm', 'triggers']),
@@ -499,10 +683,58 @@ function validateGtm(parsed: ParsedConfig, raw: unknown): AnalyticsConfig['gtm']
     folders: requireObject(parsed, container.folders ?? {}, ['gtm', 'folders']),
     builtInVariables: validateBuiltInVariables(parsed, container.builtInVariables ?? [], ['gtm', 'builtInVariables']),
     environments: validateGtmEnvironments(parsed, container.environments ?? {}, ['gtm', 'environments']),
+    templates: validateGtmTemplates(parsed, container.templates ?? {}, ['gtm', 'templates']),
   };
 }
 
-const GTM_ENVIRONMENT_KEYS = ['url', 'enableDebug', 'protected'];
+const GALLERY_SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * Community-gallery templates. `.tpl` files from disk are not supported. `version` is the full
+ * commit sha, and the gallery only imports one listed in the repository's metadata.yaml.
+ */
+function validateGtmTemplates(parsed: ParsedConfig, raw: unknown, path: string[]): Record<string, GtmTemplateDef> {
+  const map = requireObject(parsed, raw, path);
+  const result: Record<string, GtmTemplateDef> = {};
+  for (const [key, value] of Object.entries(map)) {
+    const entryPath = [...path, key];
+    const entry = requireObject(parsed, value, entryPath);
+    checkUnknownKeys(parsed, entry, GTM_TEMPLATE_KEYS, entryPath);
+    const gallery = requireObject(parsed, entry.gallery, [...entryPath, 'gallery']);
+    checkUnknownKeys(parsed, gallery, GTM_TEMPLATE_GALLERY_KEYS, [...entryPath, 'gallery']);
+    const owner = requireString(parsed, gallery.owner, [...entryPath, 'gallery', 'owner']);
+    const repository = requireString(parsed, gallery.repository, [...entryPath, 'gallery', 'repository']);
+    const version = requireString(parsed, gallery.version, [...entryPath, 'gallery', 'version']);
+    if (!GALLERY_SHA.test(version)) {
+      fail(parsed, [...entryPath, 'gallery', 'version'], [
+        { label: 'Expected', value: 'a full 40-character lowercase commit sha from the repository' },
+        { label: 'Received', value: version },
+      ]);
+    }
+    if (entry.acknowledgePermissions !== true) {
+      fail(parsed, [...entryPath, 'acknowledgePermissions'], [
+        { label: 'Expected', value: 'acknowledgePermissions: true' },
+        { label: 'Received', value: describeType(entry.acknowledgePermissions) },
+        {
+          label: 'Why',
+          value: 'importing a gallery template grants it the permissions it declares (such as injecting scripts or reading cookies); review them and set this to true',
+        },
+      ]);
+    }
+    // Both would map to one cvt_ tag type, and reading a tag back could not tell which key it used.
+    const twin = Object.entries(result).find(([, other]) => other.gallery.owner === owner && other.gallery.repository === repository);
+    if (twin) {
+      fail(parsed, [...entryPath, 'gallery'], [
+        { label: 'Same gallery template as', value: `gtm.templates.${twin[0]}` },
+        { label: 'Fix', value: 'declare each gallery repository once and use that key from every tag' },
+      ]);
+    }
+    result[key] = { gallery: { owner, repository, version }, acknowledgePermissions: true };
+  }
+  return result;
+}
+
+export const GTM_ENVIRONMENT_KEYS = ['url', 'enableDebug', 'protected'];
 
 /**
  * GTM's own environment objects, which are container-level rather than workspace-level. The config
@@ -583,8 +815,8 @@ function validateResourceMap(
   return result;
 }
 
-const TRIGGER_FILTER_KEYS = ['variable', 'operator', 'value', 'negate', 'ignoreCase'];
-const TRIGGER_FILTER_OPERATOR_NAMES = Object.keys(TRIGGER_FILTER_OPERATORS);
+export const TRIGGER_FILTER_KEYS = ['variable', 'operator', 'value', 'negate', 'ignoreCase'];
+export const TRIGGER_FILTER_OPERATOR_NAMES = Object.keys(TRIGGER_FILTER_OPERATORS);
 
 /**
  * Normalizes as it checks — a number `value` becomes the string GTM stores, and `negate: false` /
@@ -661,11 +893,15 @@ function validateTagMap(parsed: ParsedConfig, raw: unknown, path: string[]): Rec
     const folder = def.folder !== undefined ? requireString(parsed, def.folder, [...itemPath, 'folder']) : undefined;
     const consent = def.consent !== undefined ? validateConsent(parsed, def.consent, [...itemPath, 'consent']) : undefined;
     const isProtected = def.protected !== undefined ? requireBoolean(parsed, def.protected, [...itemPath, 'protected']) : undefined;
+    const templateFields = validateTemplateTagFields(parsed, def, type, itemPath);
     result[name] = {
       ...def,
+      ...templateFields,
+      ...normalizeTypeFields(parsed, def, type, itemPath),
       type,
       trigger,
-      exceptTrigger,
+      // Empty means none, as GTM reads it back; keeping [] would plan an update on every run.
+      exceptTrigger: exceptTrigger?.length ? exceptTrigger : undefined,
       setupTags,
       teardownTags,
       folder,
@@ -676,10 +912,92 @@ function validateTagMap(parsed: ParsedConfig, raw: unknown, path: string[]): Rec
   return result;
 }
 
+/**
+ * A `type: template` tag needs `template` and a `parameter` list; any other type takes neither.
+ * The parameter list is GTM's own, passed through: each template defines its fields, so only the
+ * shape GTM needs is checked. Whether `template` names a declared key is checked with the other
+ * cross-references.
+ */
+/**
+ * Brings type-specific tag fields to the form GTM reads back, so an empty or disabled option does not
+ * plan an update on every run: an empty `configParameters`, `urlPassthrough: false` and empty
+ * `linkerDomains` mean the same as leaving them out.
+ */
+function normalizeTypeFields(parsed: ParsedConfig, def: Json, type: string, path: string[]): Record<string, unknown> {
+  if (type === 'googleTag' && def.configParameters !== undefined) {
+    const params = requireObject(parsed, def.configParameters, [...path, 'configParameters']);
+    return { configParameters: Object.keys(params).length > 0 ? params : undefined };
+  }
+  if (type === 'conversionLinker') {
+    const urlPassthrough =
+      def.urlPassthrough !== undefined ? requireBoolean(parsed, def.urlPassthrough, [...path, 'urlPassthrough']) : undefined;
+    const rawDomains = typeof def.linkerDomains === 'string' ? def.linkerDomains.split(',') : def.linkerDomains;
+    const domains =
+      rawDomains !== undefined
+        ? requireStringArray(parsed, rawDomains, [...path, 'linkerDomains']).map((d) => d.trim()).filter((d) => d !== '')
+        : [];
+    return { urlPassthrough: urlPassthrough || undefined, linkerDomains: domains.length > 0 ? domains : undefined };
+  }
+  return {};
+}
+
+function validateTemplateTagFields(parsed: ParsedConfig, def: Json, type: string, path: string[]): Pick<TagDef, 'template' | 'parameter'> {
+  if (type !== 'template') {
+    for (const field of ['template', 'parameter'] as const) {
+      if (def[field] !== undefined) {
+        fail(parsed, [...path, field], [{ label: 'Only on a template tag', value: `\`${field}\` belongs to \`type: template\` tags` }]);
+      }
+    }
+    return {};
+  }
+  const template = requireString(parsed, def.template, [...path, 'template']);
+  if (!Array.isArray(def.parameter)) {
+    fail(parsed, [...path, 'parameter'], [
+      { label: 'Expected', value: "a list of GTM parameters, e.g. [{ type: template, key: command, value: default }]" },
+      { label: 'Received', value: describeType(def.parameter) },
+    ]);
+  }
+  return { template, parameter: canonicalParameters(validateGtmParameters(parsed, def.parameter, [...path, 'parameter'], true)) };
+}
+
+/** GTM Parameter objects: `type` always, `key` on a top-level or `map` entry, `value`/`list`/`map` as written. */
+function validateGtmParameters(parsed: ParsedConfig, raw: unknown[], path: string[], keyed: boolean): GtmParam[] {
+  return raw.map((item, index) => {
+    const itemPath = [...path, String(index)];
+    const param = requireObject(parsed, item, itemPath);
+    checkUnknownKeys(parsed, param, GTM_PARAMETER_KEYS, itemPath);
+    const type = requireString(parsed, param.type, [...itemPath, 'type']);
+    if (keyed) requireString(parsed, param.key, [...itemPath, 'key']);
+    else if (param.key !== undefined) requireString(parsed, param.key, [...itemPath, 'key']);
+    if (param.value !== undefined && !['string', 'number', 'boolean'].includes(typeof param.value)) {
+      fail(parsed, [...itemPath, 'value'], [
+        { label: 'Expected', value: 'a string, number or boolean' },
+        { label: 'Received', value: describeType(param.value) },
+      ]);
+    }
+    for (const field of ['list', 'map'] as const) {
+      if (param[field] !== undefined && !Array.isArray(param[field])) {
+        fail(parsed, [...itemPath, field], [
+          { label: 'Expected', value: 'a list of GTM parameters' },
+          { label: 'Received', value: describeType(param[field]) },
+        ]);
+      }
+    }
+    return {
+      ...(param as unknown as GtmParam),
+      type,
+      ...(Array.isArray(param.list) ? { list: validateGtmParameters(parsed, param.list, [...itemPath, 'list'], false) } : {}),
+      ...(Array.isArray(param.map) ? { map: validateGtmParameters(parsed, param.map, [...itemPath, 'map'], true) } : {}),
+    };
+  });
+}
+
+export const GTM_PARAMETER_KEYS = ['type', 'key', 'value', 'list', 'map'];
+
 function validateConsent(parsed: ParsedConfig, raw: unknown, path: string[]): ConsentDef {
   const def = requireObject(parsed, raw, path);
-  checkUnknownKeys(parsed, def, ['status', 'types'], path);
-  const status = requireEnum(parsed, def.status, ['needed', 'notNeeded'] as const, [...path, 'status']);
+  checkUnknownKeys(parsed, def, CONSENT_KEYS, path);
+  const status = requireEnum(parsed, def.status, CONSENT_STATUSES, [...path, 'status']);
   if (status === 'needed') {
     const types = requireStringArray(parsed, def.types, [...path, 'types']);
     if (types.length === 0) {
@@ -1132,7 +1450,7 @@ function validateAudienceDimensionOrMetricFilter(
   };
   if (def.string !== undefined) {
     const s = requireObject(parsed, def.string, [...path, 'string']);
-    checkUnknownKeys(parsed, s, ['matchType', 'value', 'caseSensitive'], [...path, 'string']);
+    checkUnknownKeys(parsed, s, AUDIENCE_STRING_FILTER_KEYS, [...path, 'string']);
     const caseSensitive = s.caseSensitive !== undefined ? requireBoolean(parsed, s.caseSensitive, [...path, 'string', 'caseSensitive']) : undefined;
     result.string = {
       matchType: requireEnum(parsed, s.matchType, AUDIENCE_STRING_MATCH_TYPES, [...path, 'string', 'matchType']),
@@ -1142,7 +1460,7 @@ function validateAudienceDimensionOrMetricFilter(
   }
   if (def.inList !== undefined) {
     const l = requireObject(parsed, def.inList, [...path, 'inList']);
-    checkUnknownKeys(parsed, l, ['values', 'caseSensitive'], [...path, 'inList']);
+    checkUnknownKeys(parsed, l, AUDIENCE_IN_LIST_FILTER_KEYS, [...path, 'inList']);
     const caseSensitive = l.caseSensitive !== undefined ? requireBoolean(parsed, l.caseSensitive, [...path, 'inList', 'caseSensitive']) : undefined;
     result.inList = {
       values: requireStringArray(parsed, l.values, [...path, 'inList', 'values']),
@@ -1151,7 +1469,7 @@ function validateAudienceDimensionOrMetricFilter(
   }
   if (def.numeric !== undefined) {
     const n = requireObject(parsed, def.numeric, [...path, 'numeric']);
-    checkUnknownKeys(parsed, n, ['operation', 'value'], [...path, 'numeric']);
+    checkUnknownKeys(parsed, n, AUDIENCE_NUMERIC_FILTER_KEYS, [...path, 'numeric']);
     result.numeric = {
       operation: requireEnum(parsed, n.operation, AUDIENCE_NUMERIC_OPERATIONS, [...path, 'numeric', 'operation']),
       value: requireNumber(parsed, n.value, [...path, 'numeric', 'value']),
@@ -1159,7 +1477,7 @@ function validateAudienceDimensionOrMetricFilter(
   }
   if (def.between !== undefined) {
     const b = requireObject(parsed, def.between, [...path, 'between']);
-    checkUnknownKeys(parsed, b, ['from', 'to'], [...path, 'between']);
+    checkUnknownKeys(parsed, b, AUDIENCE_BETWEEN_FILTER_KEYS, [...path, 'between']);
     result.between = {
       from: requireNumber(parsed, b.from, [...path, 'between', 'from']),
       to: requireNumber(parsed, b.to, [...path, 'between', 'to']),
@@ -1231,10 +1549,14 @@ function validateMetrics(
     checkUnknownKeys(parsed, def, METRIC_KEYS, itemPath);
     const scope = requireEnum(parsed, def.scope, SCOPES, [...itemPath, 'scope']);
     const parameter = requireString(parsed, def.parameter, [...itemPath, 'parameter']);
-    const measurementUnit =
+    // GA4 always reports a unit and reports it upper-case; `fromGa4Payload` lower-cases it. Normalized
+    // the same way here, defaulting to GA4's own default, or a metric that leaves the unit out, or
+    // writes it as `STANDARD`, plans an update on every run (sandbox idempotency check, 2026-12-22).
+    const measurementUnit = (
       def.measurementUnit !== undefined
         ? requireString(parsed, def.measurementUnit, [...itemPath, 'measurementUnit'])
-        : undefined;
+        : 'standard'
+    ).toLowerCase();
     const isProtected = def.protected !== undefined ? requireBoolean(parsed, def.protected, [...itemPath, 'protected']) : undefined;
     result[name] = { scope, parameter, measurementUnit, ...(isProtected !== undefined ? { protected: isProtected } : {}) };
   }
@@ -1245,7 +1567,7 @@ function validateMetrics(
 // `buildDependencyGraph`'s topological sort (`CircularDependencyError`), not here.
 // Tag types that load a Google measurement/advertising script, so they need an explicit consent
 // call before firing. Other tag types (customHtml, customImage, ...) are too generic to guess at.
-const TAG_TYPES_THAT_NEED_CONSENT = ['ga4Event', 'googleTag'] as const;
+export const TAG_TYPES_THAT_NEED_CONSENT = ['ga4Event', 'googleTag'] as const;
 
 function checkConsentLint(parsed: ParsedConfig, gtm: AnalyticsConfig['gtm']): void {
   for (const [name, tag] of Object.entries(gtm.tags)) {
@@ -1305,9 +1627,9 @@ function checkPiiLint(parsed: ParsedConfig, events: Record<string, EventDef>): v
 // event and parameter names cap at 40 characters; an event carries at most 25 parameters;
 // a property carries at most 50 event-scoped custom dimensions (checked in `compile.ts`,
 // where event-derived and hand-written dimensions are merged).
-const GA4_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
-const GA4_NAME_MAX_LENGTH = 40;
-const GA4_MAX_PARAMETERS_PER_EVENT = 25;
+export const GA4_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
+export const GA4_NAME_MAX_LENGTH = 40;
+export const GA4_MAX_PARAMETERS_PER_EVENT = 25;
 
 // Automatically-collected event names GA4 refuses to accept as custom event names.
 const GA4_RESERVED_EVENT_NAMES = [
@@ -1448,6 +1770,15 @@ function checkCrossReferences(
         }
       }
     }
+  }
+
+  for (const [name, tag] of Object.entries(gtm.tags)) {
+    if (tag.template === undefined || tag.template in gtm.templates) continue;
+    const suggestion = closestMatch(tag.template, Object.keys(gtm.templates));
+    const body = [{ label: 'Unknown template', value: tag.template }];
+    if (suggestion) body.push({ label: 'Did you mean', value: suggestion });
+    else body.push({ label: 'Fix', value: 'declare it under gtm.templates' });
+    fail(parsed, ['gtm', 'tags', name, 'template'], body);
   }
 
   for (const [name, tag] of Object.entries(gtm.tags)) {

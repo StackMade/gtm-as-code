@@ -6,12 +6,13 @@ import { withStateLock } from '../../core/lock.js';
 import type { Change, Resource } from '../../core/resource.js';
 import { SCOPES } from '../../providers/google/auth/index.js';
 import { toGtmPayload } from '../../providers/google/gtm/mapping.js';
-import type { GtmKind } from '../../providers/google/gtm/client.js';
+import type { GalleryRef, GtmKind } from '../../providers/google/gtm/client.js';
 import { gtmIdField } from '../../providers/google/gtm/client.js';
 import { toGa4Payload } from '../../providers/google/ga4/mapping.js';
 import type { Ga4Kind } from '../../providers/google/ga4/client.js';
 import { hasGa4SettingsChanges, verifyGa4SettingsApplied, type Ga4SettingsMismatch } from '../../providers/google/ga4/settings.js';
 import { WorkspaceConflictError } from '../../providers/google/gtm/errors.js';
+import { APPLY_ACCESS_SCOPES, applyAccessChanges, findAccessRevokes, isAccessType, reconcileAccessState } from '../../providers/google/access.js';
 import { printFailure } from '../failure.js';
 import type { GlobalOptions } from '../options.js';
 
@@ -37,9 +38,10 @@ const GA4_UPDATE_MASK: Record<Ga4Kind, string[]> = {
 
 export async function apply(opts: GlobalOptions): Promise<void> {
   try {
-    const result = await computePlan(opts, [SCOPES.gtmEdit, SCOPES.ga4Edit]);
+    const result = await computePlan(opts, [SCOPES.gtmEdit, SCOPES.ga4Edit], APPLY_ACCESS_SCOPES);
 
     if (!hasPlanChanges(result)) {
+      if (result.config.access) await withStateLock(result.statePath, () => recordAccessState(result));
       console.log('No changes.');
       return;
     }
@@ -61,6 +63,8 @@ export async function apply(opts: GlobalOptions): Promise<void> {
           '. Pass --allow-destroy-protected to allow it.',
       );
     }
+
+    checkAccessRevokes(result.changes, opts);
 
     printDestructiveWarnings(result.changes);
     console.log('Apply these changes?\n');
@@ -110,6 +114,28 @@ function printSettingsMismatches(mismatches: Ga4SettingsMismatch[]): void {
   );
 }
 
+/**
+ * Revoking someone's access is a separate decision from deleting a tag, so it needs its own flag on
+ * top of `--allow-destroy`, which this runs after.
+ */
+export function checkAccessRevokes(changes: Change[], opts: Pick<GlobalOptions, 'allowRevokeAccess'>): void {
+  const revokes = findAccessRevokes(changes);
+  if (revokes.length === 0 || opts.allowRevokeAccess) return;
+  throw new Error(
+    'This apply would revoke access: ' +
+      revokes.map((c) => `${c.resource.type} ${c.resource.id}`).join(', ') +
+      '. Pass --allow-revoke-access, together with --allow-destroy, to allow it.',
+  );
+}
+
+/** Records listed users who already have their access, and forgets tracked ones whose access is gone. */
+async function recordAccessState(result: PlanResult): Promise<void> {
+  if (!result.access) return;
+  const state = await readState(result.statePath);
+  const next = reconcileAccessState(result.config, result.access, state);
+  if (next !== state) await writeState(result.statePath, next);
+}
+
 /** Deletes of resources marked `protected: true`, which need `--allow-destroy-protected` on top of `--allow-destroy`. */
 export function findProtectedDeletes(changes: Change[]): Array<Extract<Change, { operation: 'delete' }>> {
   return changes.filter(
@@ -133,6 +159,11 @@ async function execute(result: PlanResult): Promise<void> {
   let state = await readState(statePath);
   const triggerGtmIds = invert(result.triggerGtmIdToLogicalId);
   const folderGtmIds = invert(result.folderGtmIdToLogicalId);
+  // Template key -> galleryTemplateId: the live ones now, the imported ones added below.
+  const templateGalleryIds: Record<string, string> = {};
+  for (const [key, template] of Object.entries(result.templates)) {
+    if (template.galleryTemplateId) templateGalleryIds[key] = template.galleryTemplateId;
+  }
 
   // Enabled first: tags/triggers created below may reference these by name.
   await gtm.enableBuiltInVariables(result.builtInVariablesToEnable);
@@ -156,7 +187,8 @@ async function execute(result: PlanResult): Promise<void> {
   }
 
   const gtmChangesByKind = groupGtm(changes);
-  const ga4Changes = changes.filter((c) => resourceOf(c).type.startsWith('ga4.'));
+  const ga4Changes = changes.filter((c) => resourceOf(c).type.startsWith('ga4.') && !isAccessType(resourceOf(c).type));
+  const templateChanges = changes.filter((c) => resourceOf(c).type === 'gtm.template');
 
   const isDelete = (c: Change): c is Extract<Change, { operation: 'delete' }> => c.operation === 'delete';
   const isUpdate = (c: Change): c is Extract<Change, { operation: 'update' }> => c.operation === 'update';
@@ -170,6 +202,14 @@ async function execute(result: PlanResult): Promise<void> {
       await gtm.delete(kind, change.resource.id, gtmId);
     }
   }
+  // A rename: the same template, tracked under its new key. `plan` refuses any other template update.
+  for (const change of templateChanges.filter(isUpdate)) {
+    const template = result.templates[change.after.id];
+    if (!template || change.movedFrom === undefined) continue;
+    const ids = state.resources[gtm.templateStateKey(change.movedFrom)] ?? template.templateId;
+    state = recordManaged(forgetManaged(state, gtm.templateStateKey(change.movedFrom)), gtm.templateStateKey(change.after.id), ids);
+    await writeState(statePath, state);
+  }
   for (const change of ga4Changes.filter(isDelete)) {
     const kind = ga4KindOf(change.resource.type);
     const name = result.ga4Names[`${kind}:${change.resource.id}`];
@@ -179,9 +219,29 @@ async function execute(result: PlanResult): Promise<void> {
     await writeState(statePath, state);
   }
 
+  const updateGtm = async (kind: GtmKind, change: Extract<Change, { operation: 'update' }>): Promise<void> => {
+    const id = change.after.id;
+    const gtmId = result.gtmIds[`${kind}:${id}`];
+    if (!gtmId) return;
+    const payload = toGtmPayload(kind, id, change.after.desiredState as Record<string, unknown>, {
+      measurementId: result.measurementId,
+      triggerGtmIds,
+      folderGtmIds,
+      templateGalleryIds,
+    });
+    const isProtected = (change.after.desiredState as Record<string, unknown>).protected === true;
+    const existingNotes = (change.before.desiredState as Record<string, unknown>).notes as string | undefined;
+    await gtm.update(kind, id, gtmId, payload, isProtected, existingNotes);
+  };
+
   // Dependency order, tracking new trigger ids so a tag created in the same run can reference them.
-  const createsById = new Map(
-    changes.filter(isCreate).filter((c) => c.resource.type.startsWith('gtm.')).map((c) => [`${c.resource.type.split('.')[1]}:${c.resource.id}`, c]),
+  // Renames (`moved:`) run in this order too: a tag created here may reference a variable by its new
+  // name, which GTM only knows once the rename is written.
+  const createsById = new Map<string, Change>(
+    changes
+      .filter((c) => isCreate(c) || (isUpdate(c) && c.movedFrom !== undefined))
+      .filter((c) => resourceOf(c).type.startsWith('gtm.') && !isAccessType(resourceOf(c).type) && resourceOf(c).type !== 'gtm.template')
+      .map((c) => [`${resourceOf(c).type.split('.')[1]}:${resourceOf(c).id}`, c]),
   );
   // A GTM resource kind that is not a node in the dependency graph would be silently skipped here
   // and `apply` would still report success, which is the worst shape a bug in this tool can take.
@@ -194,14 +254,35 @@ async function execute(result: PlanResult): Promise<void> {
     );
   }
 
+  // Imported before anything in the graph order, so every tag below can resolve its `cvt_` type.
+  // State is written after each import: importing again would create a second template.
+  for (const change of templateChanges.filter(isCreate)) {
+    const key = change.resource.id;
+    const imported = await gtm.importTemplateFromGallery(key, (change.resource.desiredState as { gallery: GalleryRef }).gallery);
+    if (!imported.templateId) throw new Error(`GTM imported template "${key}" but returned no templateId, so it cannot be tracked.`);
+    state = gtm.withTemplateId(state, key, imported.templateId);
+    await writeState(statePath, state);
+    const galleryTemplateId = imported.galleryReference?.galleryTemplateId;
+    if (!galleryTemplateId) {
+      throw new Error(`GTM imported template "${key}" (templateId ${imported.templateId}) but returned no galleryReference.galleryTemplateId, which its tags need.`);
+    }
+    templateGalleryIds[key] = galleryTemplateId;
+  }
+
   for (const node of order) {
     const change = createsById.get(node);
     if (!change) continue;
+    if (isUpdate(change)) {
+      await updateGtm(change.after.type.split('.')[1] as GtmKind, change);
+      continue;
+    }
+    if (!isCreate(change)) continue;
     const kind = change.resource.type.split('.')[1] as GtmKind;
     const payload = toGtmPayload(kind, change.resource.id, change.resource.desiredState as Record<string, unknown>, {
       measurementId: result.measurementId,
       triggerGtmIds,
       folderGtmIds,
+      templateGalleryIds,
     });
     const isProtected = (change.resource.desiredState as Record<string, unknown>).protected === true;
     const created = await gtm.create(kind, change.resource.id, payload, isProtected);
@@ -225,18 +306,16 @@ async function execute(result: PlanResult): Promise<void> {
 
   for (const kind of GTM_KIND_ORDER) {
     for (const change of gtmChangesByKind[kind].filter(isUpdate)) {
-      const id = change.after.id;
-      const gtmId = result.gtmIds[`${kind}:${id}`];
-      if (!gtmId) continue;
-      const payload = toGtmPayload(kind, id, change.after.desiredState as Record<string, unknown>, {
-        measurementId: result.measurementId,
-        triggerGtmIds,
-        folderGtmIds,
-      });
-      const isProtected = (change.after.desiredState as Record<string, unknown>).protected === true;
-      const existingNotes = (change.before.desiredState as Record<string, unknown>).notes as string | undefined;
-      await gtm.update(kind, id, gtmId, payload, isProtected, existingNotes);
+      if (change.movedFrom === undefined) await updateGtm(kind, change);
     }
+  }
+  // After every tag delete and update, so no tag still uses a template when it goes.
+  for (const change of templateChanges.filter(isDelete)) {
+    const template = result.templates[change.resource.id];
+    if (!template) continue;
+    await gtm.deleteTemplate(change.resource.id, template.path);
+    state = gtm.withoutTemplateId(state, change.resource.id, template.templateId);
+    await writeState(statePath, state);
   }
   for (const change of ga4Changes.filter(isUpdate)) {
     const kind = ga4KindOf(change.after.type);
@@ -245,8 +324,19 @@ async function execute(result: PlanResult): Promise<void> {
     const payload = toGa4Payload(kind, change.after.id, change.after.desiredState as Record<string, unknown>);
     await ga4.update(kind, name, payload, GA4_UPDATE_MASK[kind]);
     const key = ga4.stateKeyFor(kind, change.after.id);
+    if (change.movedFrom !== undefined) {
+      // A rename: the same GA4 object, tracked under its new id from now on.
+      state = recordManaged(forgetManaged(state, ga4.stateKeyFor(kind, change.movedFrom)), key, name);
+    }
     state = setProtected(state, key, (change.after.desiredState as Record<string, unknown>).protected === true);
     await writeState(statePath, state);
+  }
+
+  // Last, so a failure in the container or property above leaves access as it was.
+  if (result.access) {
+    state = await applyAccessChanges(changes, { config: result.config, gtm, ga4, live: result.access }, state, (next) => writeState(statePath, next));
+    const recorded = reconcileAccessState(result.config, result.access, state);
+    if (recorded !== state) await writeState(statePath, recorded);
   }
 }
 
@@ -254,7 +344,7 @@ function groupGtm(changes: Change[]): Record<GtmKind, Change[]> {
   const groups: Record<GtmKind, Change[]> = { folder: [], variable: [], trigger: [], tag: [], environment: [] };
   for (const change of changes) {
     const type = resourceOf(change).type;
-    if (!type.startsWith('gtm.')) continue;
+    if (!type.startsWith('gtm.') || isAccessType(type) || type === 'gtm.template') continue;
     groups[type.split('.')[1] as GtmKind].push(change);
   }
   return groups;

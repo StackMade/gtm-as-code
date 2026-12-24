@@ -3,12 +3,22 @@ import { loadConfig } from '../../config/loader.js';
 import { interpolateConfig } from '../../config/interpolation.js';
 import { validateConfig } from '../../config/schema.js';
 import { compileEvents, toResources } from '../../core/compile.js';
+import { checkMovedTargets, relabelMoved, type MovedFrom } from '../../core/moved.js';
 import { diff, deepEqual } from '../../core/diff.js';
 import type { Change, Resource } from '../../core/resource.js';
 import { readState } from '../../core/state.js';
-import { authorize, SCOPES } from '../../providers/google/auth/index.js';
-import { GtmClient, resolveWorkspaceId, gtmIdField, type GtmKind, type GtmObject } from '../../providers/google/gtm/client.js';
-import { fromGtmPayload } from '../../providers/google/gtm/mapping.js';
+import { authorize, authorizeWithPrincipal, SCOPES } from '../../providers/google/auth/index.js';
+import {
+  checkPrincipal,
+  checkTrackedAccessWithoutBlock,
+  PLAN_ACCESS_SCOPES,
+  accessSections,
+  readAccess,
+  scopesFor,
+  type AccessLive,
+} from '../../providers/google/access.js';
+import { GtmClient, resolveWorkspaceId, gtmIdField, type GtmKind, type GtmObject, type GtmTemplate } from '../../providers/google/gtm/client.js';
+import { fromGtmPayload, fromGtmTemplate } from '../../providers/google/gtm/mapping.js';
 import { BUILT_IN_VARIABLES } from '../../providers/google/gtm/builtin-variables.js';
 import { Ga4Client, type Ga4Kind, type Ga4Object } from '../../providers/google/ga4/client.js';
 import { diffGa4Settings, hasGa4SettingsChanges, resolveGa4Stream, type Ga4SettingsDiff } from '../../providers/google/ga4/settings.js';
@@ -38,6 +48,7 @@ const KIND_LABEL: Record<string, string> = {
   'gtm.variable': 'variable',
   'gtm.trigger': 'trigger',
   'gtm.tag': 'tag',
+  'gtm.template': 'template',
   'ga4.dimension': 'custom dimension',
   'ga4.metric': 'custom metric',
   'ga4.keyEvent': 'key event',
@@ -47,6 +58,8 @@ const KIND_LABEL: Record<string, string> = {
   'ga4.calculatedMetric': 'calculated metric',
   'ga4.channelGroup': 'channel group',
   'ga4.measurementProtocolSecret': 'measurement protocol secret',
+  'gtm.userPermission': 'user permission',
+  'ga4.accessBinding': 'access binding',
 };
 
 export interface PlanResult {
@@ -63,15 +76,23 @@ export interface PlanResult {
   ga4Names: Record<string, string>;
   triggerGtmIdToLogicalId: Record<string, string>;
   folderGtmIdToLogicalId: Record<string, string>;
+  /** `gtm.templates` key -> GTM's `templateId`, `path` and `galleryTemplateId` for each template state tracks and GTM still lists. */
+  templates: Record<string, { templateId: string; path: string; galleryTemplateId?: string }>;
   /** Built-in variables declared in config but not yet enabled remotely. Additive only — never disabled by `apply`. */
   builtInVariablesToEnable: string[];
   /** GA4 property/stream settings (retention, Google Signals, enhanced measurement) that differ from live state. */
   ga4Settings: Ga4SettingsDiff;
   /** `google.ga4.measurementId` if set, else derived from the resolved web stream (PRD gap closed 2026-08-30). */
   measurementId: string | undefined;
+  /** Live user permissions and access bindings, by email. Absent when config has no `access:`. */
+  access?: AccessLive;
 }
 
-/** Read-only by design: `*Readonly` scopes and `listManaged` only, never create/update/delete. */
+/**
+ * Read-only by design: listings only, never create/update/delete. The scopes are the `*Readonly`
+ * ones, plus `tagmanager.manage.users` when config declares `access:`, because GTM offers no
+ * read-only scope for user permissions.
+ */
 export async function plan(opts: GlobalOptions): Promise<void> {
   try {
     const result = await computePlan(opts, [SCOPES.gtmReadonly, SCOPES.ga4Readonly]);
@@ -85,8 +106,11 @@ export async function plan(opts: GlobalOptions): Promise<void> {
   }
 }
 
-/** `apply` passes edit scopes so it can reuse these clients without a second `authorize()`. */
-export async function computePlan(opts: GlobalOptions, scopes: string[]): Promise<PlanResult> {
+/**
+ * `apply` passes edit scopes so it can reuse these clients without a second `authorize()`.
+ * `accessScopes` are added only when config declares `access:`.
+ */
+export async function computePlan(opts: GlobalOptions, scopes: string[], accessScopes: string[] = PLAN_ACCESS_SCOPES): Promise<PlanResult> {
   const parsed = loadConfig(opts.config, opts.env);
   const interpolated = { ...parsed, data: interpolateConfig(parsed) };
   const config = validateConfig(interpolated);
@@ -94,7 +118,20 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
   // Reject invalid dependency graphs before credential discovery or any remote calls.
   compileEvents(config, parsed.file);
 
-  const auth = await authorize(scopes);
+  const statePath = join(process.cwd(), '.analytics', 'state.json');
+  const state = await readState(statePath);
+  checkTrackedAccessWithoutBlock(config, state);
+  const accessRead = accessSections(config, state);
+
+  const authScopes = scopesFor(config, scopes, accessScopes);
+  let auth;
+  if (config.access) {
+    const authorized = await authorizeWithPrincipal(authScopes);
+    checkPrincipal(config, authorized.principal, state);
+    auth = authorized.client;
+  } else {
+    auth = await authorize(authScopes);
+  }
   const ga4 = new Ga4Client(auth, config.google.ga4.propertyId);
 
   // Resolved once, up front: `compileEvents` needs the stream's `measurementId` when config doesn't
@@ -110,14 +147,15 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
     config.google.gtm.workspace,
   );
   const gtm = new GtmClient(auth, { accountId: config.google.gtm.accountId, containerId: config.google.gtm.containerId, workspaceId });
-  const statePath = join(process.cwd(), '.analytics', 'state.json');
-  const state = await readState(statePath);
-
   const remote: Resource[] = [];
   const gtmIds: Record<string, string> = {};
   const ga4Names: Record<string, string> = {};
 
-  const [managedFolders, managedTriggers] = await Promise.all([gtm.listManaged('folder'), gtm.listManaged('trigger')]);
+  const moves = config.moved;
+  const movedFrom: MovedFrom = new Map();
+  const [managedFolders, managedTriggers, managedTemplates] = (
+    await Promise.all([gtm.listManaged('folder'), gtm.listManaged('trigger'), gtm.listManagedTemplates(state)])
+  ).map((listed) => relabelMoved(listed, moves, movedFrom));
   const folderGtmIdToLogicalId: Record<string, string> = {};
   for (const resource of managedFolders) {
     const gtmId = (resource.desiredState as GtmObject).folderId;
@@ -129,9 +167,20 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
     if (typeof gtmId === 'string') triggerGtmIdToLogicalId[gtmId] = resource.id;
   }
 
+  // Read before tags: a tag's `cvt_<galleryTemplateId>` type maps back to the template's key.
+  const templates: PlanResult['templates'] = {};
+  const galleryTemplateIdToKey: Record<string, string> = {};
+  for (const resource of managedTemplates) {
+    const template = resource.desiredState as GtmTemplate;
+    const galleryTemplateId = template.galleryReference?.galleryTemplateId;
+    templates[resource.id] = { templateId: template.templateId ?? '', path: template.path ?? '', galleryTemplateId };
+    if (galleryTemplateId) galleryTemplateIdToKey[galleryTemplateId] = resource.id;
+    remote.push({ ...resource, desiredState: fromGtmTemplate(template) });
+  }
+
   // Folders and triggers had to be read first — reverse mapping needs them — but nothing
   // below depends on anything else here, so the remaining listings go out together.
-  const [gtmManaged, ga4Managed, enabledBuiltInVariables, ga4Settings] = await Promise.all([
+  const [gtmManaged, ga4Managed, enabledBuiltInVariables, ga4Settings, liveAccess] = await Promise.all([
     Promise.all(
       GTM_KINDS.map(async (kind) => ({
         kind,
@@ -146,6 +195,12 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
     ),
     gtm.listEnabledBuiltInVariables(),
     diffGa4Settings(ga4, config.ga4, resolvedStream),
+    config.access
+      ? Promise.all([
+          accessRead.gtm ? gtm.listUserPermissions() : Promise.resolve([]),
+          accessRead.ga4 ? ga4.listAccessBindings() : Promise.resolve([]),
+        ])
+      : undefined,
   ]);
 
   const builtInVariablesToEnable = config.gtm.builtInVariables
@@ -153,11 +208,11 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
     .filter((type) => !enabledBuiltInVariables.includes(type));
 
   for (const { kind, resources: managed } of gtmManaged) {
-    for (const resource of managed) {
+    for (const resource of relabelMoved(managed, moves, movedFrom)) {
       const object = resource.desiredState as GtmObject;
       const gtmId = object[gtmIdField(kind)];
       if (typeof gtmId === 'string') gtmIds[`${kind}:${resource.id}`] = gtmId;
-      const desiredState = fromGtmPayload(kind, object, { triggerGtmIdToLogicalId, folderGtmIdToLogicalId });
+      const desiredState = fromGtmPayload(kind, object, { triggerGtmIdToLogicalId, folderGtmIdToLogicalId, galleryTemplateIdToKey });
       if (object.__protected) desiredState.protected = true;
       remote.push({ ...resource, desiredState });
     }
@@ -168,7 +223,7 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
   const undeletableKeyEvents = new Set<string>();
 
   for (const { kind, resources: managed } of ga4Managed) {
-    for (const resource of managed) {
+    for (const resource of relabelMoved(managed, moves, movedFrom)) {
       const object = resource.desiredState as Ga4Object;
       if (object.name) ga4Names[`${kind}:${resource.id}`] = object.name;
       if (kind === 'keyEvent' && object.deletable === false) undeletableKeyEvents.add(resource.id);
@@ -178,9 +233,18 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
     }
   }
 
+  let access: AccessLive | undefined;
+  if (liveAccess) {
+    const read = readAccess(config, state, ...liveAccess);
+    remote.push(...read.remote);
+    access = read.live;
+  }
+
   const desired = toResources(compiled);
-  const changes = diff(desired, remote);
+  checkMovedTargets(moves, desired);
+  const changes = diff(desired, remote, movedFrom);
   checkAudienceImmutableFields(changes);
+  checkTemplateUpdates(changes);
   checkUndeletableKeyEvents(changes, undeletableKeyEvents);
 
   const counts = { create: 0, update: 0, delete: 0 };
@@ -198,9 +262,11 @@ export async function computePlan(opts: GlobalOptions, scopes: string[]): Promis
     ga4Names,
     triggerGtmIdToLogicalId,
     folderGtmIdToLogicalId,
+    templates,
     builtInVariablesToEnable,
     ga4Settings,
     measurementId: derivedMeasurementId,
+    ...(access ? { access } : {}),
   };
 }
 
@@ -226,6 +292,32 @@ export function checkAudienceImmutableFields(changes: Change[]): void {
           'or revert the change if it was accidental.',
       );
     }
+  }
+}
+
+/**
+ * A gallery template cannot be updated in place: importing again creates a second template, and no
+ * upgrade through the API has been verified. A rename (`moved:`) only relabels state, so it is the
+ * one update allowed. A new version is upgraded in the GTM UI first, then config follows it.
+ */
+export function checkTemplateUpdates(changes: Change[]): void {
+  for (const change of changes) {
+    if (change.operation !== 'update' || change.after.type !== 'gtm.template') continue;
+    if (deepEqual(change.before.desiredState, change.after.desiredState)) continue;
+    const live = (change.before.desiredState as { gallery: { owner?: string; repository?: string; version?: string } }).gallery;
+    const wanted = (change.after.desiredState as { gallery: { owner: string; repository: string; version: string } }).gallery;
+    if (live.owner === wanted.owner && live.repository === wanted.repository) {
+      throw new Error(
+        `gtm.templates.${change.after.id} changes version from ${live.version} to ${wanted.version}. gtm-as-code does not ` +
+          'upgrade an imported template, because importing again creates a second one. Upgrade the template in the GTM UI, ' +
+          `then set version to the sha it reports, or set version back to ${live.version}.`,
+      );
+    }
+    throw new Error(
+      `gtm.templates.${change.after.id} now points at github.com/${wanted.owner}/${wanted.repository}, but the imported template ` +
+        `came from github.com/${live.owner}/${live.repository}. That is a different template: declare it under a new key, ` +
+        'and remove this one once no tag uses it.',
+    );
   }
 }
 
@@ -258,7 +350,7 @@ function render(result: PlanResult, format: GlobalOptions['format']): void {
 export interface PlanJson {
   hasChanges: boolean;
   counts: PlanResult['counts'];
-  changes: Array<{ operation: Change['operation']; type: string; id: string }>;
+  changes: Array<{ operation: Change['operation']; type: string; id: string; movedFrom?: string }>;
   builtInVariablesToEnable?: string[];
   ga4Settings?: Ga4SettingsDiff;
 }
@@ -276,7 +368,8 @@ export function buildPlanJson({ changes, counts }: ChangeSummary): PlanJson {
     counts,
     changes: changes.map((change) => {
       const resource = resourceOf(change);
-      return { operation: change.operation, type: resource.type, id: resource.id };
+      const movedFrom = change.operation === 'update' ? change.movedFrom : undefined;
+      return { operation: change.operation, type: resource.type, id: resource.id, ...(movedFrom !== undefined ? { movedFrom } : {}) };
     }),
   };
 }
@@ -296,7 +389,8 @@ export function buildPlanMarkdown({ changes, counts }: ChangeSummary): string {
   for (const change of changes) {
     const resource = resourceOf(change);
     const symbol = { create: '+', update: '~', delete: '-' }[change.operation];
-    lines.push(`| ${symbol} ${change.operation} | ${KIND_LABEL[resource.type] ?? resource.type} | \`${resource.id}\` |`);
+    const moved = change.operation === 'update' && change.movedFrom !== undefined ? ` (renamed from \`${change.movedFrom}\`)` : '';
+    lines.push(`| ${symbol} ${change.operation} | ${KIND_LABEL[resource.type] ?? resource.type} | \`${resource.id}\`${moved} |`);
   }
   return lines.join('\n');
 }
@@ -394,7 +488,8 @@ function printLine(symbol: string, action: string, change: Change, showAction: b
   const resource = resourceOf(change);
   const kind = KIND_LABEL[resource.type] ?? resource.type;
   const label = showAction ? `${symbol} ${action} ${kind}` : `${symbol} ${kind}`;
-  console.log((label.length >= 20 ? `${label} ` : label.padEnd(20)) + resource.id);
+  const moved = change.operation === 'update' && change.movedFrom !== undefined ? ` (renamed from ${change.movedFrom})` : '';
+  console.log((label.length >= 20 ? `${label} ` : label.padEnd(20)) + resource.id + moved);
 }
 
 function printFieldDiff(before: unknown, after: unknown): void {

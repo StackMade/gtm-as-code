@@ -13,6 +13,7 @@ const KIND_LABEL: Record<string, string> = {
   'gtm.variable': 'variable',
   'gtm.trigger': 'trigger',
   'gtm.tag': 'tag',
+  'gtm.template': 'template',
   'ga4.dimension': 'custom dimension',
   'ga4.metric': 'custom metric',
   'ga4.keyEvent': 'key event',

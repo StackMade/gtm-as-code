@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { toGtmPayload, fromGtmPayload, SUPPORTED_GTM_TYPES, TRIGGER_FILTER_OPERATORS } from './mapping.js';
+import { toGtmPayload, fromGtmPayload, fromGtmTemplate, canonicalParameters, SUPPORTED_GTM_TYPES, TRIGGER_FILTER_OPERATORS } from './mapping.js';
 
 test('dataLayerVariable maps to GTM "v" type and back', () => {
   const gtm = toGtmPayload('variable', 'form', { type: 'dataLayerVariable', variableName: 'form' });
@@ -11,7 +11,7 @@ test('dataLayerVariable maps to GTM "v" type and back', () => {
 test('folder maps to a bare GTM object and back', () => {
   const gtm = toGtmPayload('folder', 'consent', {});
   assert.deepEqual(gtm, { name: 'consent' });
-  assert.deepEqual(fromGtmPayload('folder', gtm), { name: 'consent' });
+  assert.deepEqual(fromGtmPayload('folder', gtm), {});
 });
 
 test('a resource with a folder gets parentFolderId resolved from context, and recovered back', () => {
@@ -70,7 +70,6 @@ test('ga4Event tag maps parameters into eventSettingsTable and back', () => {
     measurementId: 'G-TESTTEST',
     parameters: { form: '{{form}}', source: '{{source}}' },
     trigger: ['generate_lead'],
-    exceptTrigger: [],
   });
 });
 
@@ -90,9 +89,7 @@ test('googleTag (GA4 configuration) maps to GTM "googtag" type and back', () => 
   assert.deepEqual(fromGtmPayload('tag', gtm), {
     type: 'googleTag',
     measurementId: 'G-TESTTEST',
-    configParameters: {},
     trigger: [],
-    exceptTrigger: [],
   });
 });
 
@@ -114,7 +111,6 @@ test('googleTag maps configParameters into configSettingsTable and back', () => 
     measurementId: 'G-TESTTEST',
     configParameters: { send_page_view: 'false' },
     trigger: [],
-    exceptTrigger: [],
   });
 });
 
@@ -129,9 +125,7 @@ test('googleTag maps trigger into firingTriggerId and back', () => {
   assert.deepEqual(fromGtmPayload('tag', gtm, { triggerGtmIdToLogicalId: { '3': 'all_pages' } }), {
     type: 'googleTag',
     measurementId: 'G-TESTTEST',
-    configParameters: {},
     trigger: ['all_pages'],
-    exceptTrigger: [],
   });
 });
 
@@ -147,7 +141,6 @@ test('googleTag maps exceptTrigger into blockingTriggerId and back', () => {
   assert.deepEqual(fromGtmPayload('tag', gtm, { triggerGtmIdToLogicalId: { '9': 'debug_mode' } }), {
     type: 'googleTag',
     measurementId: 'G-TESTTEST',
-    configParameters: {},
     trigger: [],
     exceptTrigger: ['debug_mode'],
   });
@@ -377,7 +370,6 @@ test('customHtml tag maps to GTM "html" type and back', () => {
     type: 'customHtml',
     html: '<script>1</script>',
     trigger: [],
-    exceptTrigger: [],
   });
 });
 
@@ -392,7 +384,6 @@ test('customImage tag maps to GTM "img" type and back', () => {
     type: 'customImage',
     url: 'https://example.com/p.gif',
     trigger: [],
-    exceptTrigger: [],
   });
 });
 
@@ -417,7 +408,6 @@ test('tag firing behavior (priority, firingOption, schedule, setup/teardown) rou
     type: 'customHtml',
     html: '<script>1</script>',
     trigger: [],
-    exceptTrigger: [],
     priority: 5,
     firingOption: 'oncePerEvent',
     scheduleStart: '1700000000000',
@@ -447,7 +437,6 @@ test('tag consent (needed, with types) round-trips', () => {
     type: 'customHtml',
     html: '<script>1</script>',
     trigger: [],
-    exceptTrigger: [],
     consent: { status: 'needed', types: ['ad_storage', 'analytics_storage'] },
   });
 });
@@ -481,7 +470,7 @@ test('every type in SUPPORTED_GTM_TYPES has a payload mapping', () => {
   for (const [kind, types] of Object.entries(SUPPORTED_GTM_TYPES)) {
     for (const type of types) {
       assert.doesNotThrow(
-        () => toGtmPayload(kind as 'variable' | 'trigger' | 'tag', 'x', { type }),
+        () => toGtmPayload(kind as 'variable' | 'trigger' | 'tag', 'x', { type, template: 't' }, { templateGalleryIds: { t: 'K8GSG' } }),
         new RegExp('No GTM payload mapping'),
         `${kind} type "${type}"`,
       );
@@ -503,4 +492,84 @@ test('a live condition with no arg1 value comes back as an empty value', () => {
     type: 'click',
     filter: [{ variable: '{{Click URL}}', operator: 'equals', value: '' }],
   });
+});
+
+test('a folder and a tag with no exceptTrigger or configParameters round-trip to what config declares', async () => {
+  const { deepEqual } = await import('../../../core/diff.js');
+  assert.ok(deepEqual(fromGtmPayload('folder', toGtmPayload('folder', 'consent', {})), {}));
+  const tag = { type: 'googleTag', measurementId: 'G-TESTTEST', trigger: ['all_pages'] };
+  const gtm = toGtmPayload('tag', 'ga4_config', tag, { triggerGtmIds: { all_pages: '3' } });
+  assert.ok(deepEqual(fromGtmPayload('tag', gtm, { triggerGtmIdToLogicalId: { '3': 'all_pages' } }), tag));
+});
+
+test('conversionLinker maps to GTM "gclidw" with cross-domain and passthrough parameters, and back', () => {
+  const desired = { type: 'conversionLinker', linkerDomains: ['example.com', 'example.org'], urlPassthrough: true, trigger: ['All Pages'] };
+  const gtm = toGtmPayload('tag', 'linker', desired);
+  assert.equal(gtm.type, 'gclidw');
+  assert.deepEqual(gtm.parameter, [
+    { type: 'boolean', key: 'enableCrossDomain', value: 'true' },
+    { type: 'template', key: 'linkerDomains', value: 'example.com,example.org' },
+    { type: 'boolean', key: 'enableUrlPassthrough', value: 'true' },
+  ]);
+  assert.deepEqual(fromGtmPayload('tag', gtm), desired);
+});
+
+test('a bare conversionLinker has no parameters and round-trips to just its type and triggers', () => {
+  const gtm = toGtmPayload('tag', 'linker', { type: 'conversionLinker', trigger: ['All Pages'] });
+  assert.equal(gtm.parameter, undefined);
+  assert.deepEqual(fromGtmPayload('tag', gtm), { type: 'conversionLinker', trigger: ['All Pages'] });
+});
+
+test('a template tag maps to cvt_<galleryTemplateId> with its parameter list, and back to the template key', () => {
+  const parameter = [{ type: 'template', key: 'command', value: 'default' }];
+  const gtm = toGtmPayload(
+    'tag',
+    'consent default',
+    { type: 'template', template: 'consent-mode', parameter, trigger: ['consent init'] },
+    { templateGalleryIds: { 'consent-mode': 'K8GSG' }, triggerGtmIds: { 'consent init': '7' } },
+  );
+  assert.deepEqual(gtm, { name: 'consent default', type: 'cvt_K8GSG', parameter, firingTriggerId: ['7'] });
+  assert.deepEqual(
+    fromGtmPayload('tag', gtm, { galleryTemplateIdToKey: { K8GSG: 'consent-mode' }, triggerGtmIdToLogicalId: { '7': 'consent init' } }),
+    { type: 'template', template: 'consent-mode', parameter, trigger: ['consent init'] },
+  );
+});
+
+test('a template tag whose template was never imported throws instead of writing a guessed type', () => {
+  assert.throws(
+    () => toGtmPayload('tag', 'x', { type: 'template', template: 'consent-mode', parameter: [] }),
+    /template "consent-mode", which has not been imported/,
+  );
+});
+
+test('a cvt_ tag that matches no managed template is not guessed', () => {
+  assert.throws(() => fromGtmPayload('tag', { name: 'x', type: 'cvt_OTHER' }, { galleryTemplateIdToKey: { K8GSG: 'consent-mode' } }), /No reverse mapping/);
+  assert.throws(() => fromGtmPayload('tag', { name: 'x', type: 'cvt_K8GSG' }), /No reverse mapping/);
+});
+
+test('a live template tag whose parameters GTM reordered compares equal to config', () => {
+  const declared = canonicalParameters([
+    { type: 'template', key: 'command', value: 'default' },
+    { type: 'list', key: 'regions', list: [{ type: 'map', map: [{ type: 'template', key: 'region', value: 'PL' }, { type: 'boolean', key: 'ad_storage', value: true as unknown as string }] }] },
+  ]);
+  const live = {
+    name: 'x',
+    type: 'cvt_K8GSG',
+    parameter: [
+      { type: 'list', key: 'regions', list: [{ type: 'map', map: [{ type: 'boolean', key: 'ad_storage', value: 'true' }, { type: 'template', key: 'region', value: 'PL' }] }] },
+      { type: 'template', key: 'command', value: 'default' },
+    ],
+  };
+  assert.deepEqual(fromGtmPayload('tag', live, { galleryTemplateIdToKey: { K8GSG: 't' } }).parameter, declared);
+});
+
+test('a live gallery template reads back as only where it came from', () => {
+  assert.deepEqual(
+    fromGtmTemplate({
+      templateId: '117',
+      name: 'Consent Mode (Google tags)',
+      galleryReference: { host: 'github.com', owner: 'o', repository: 'r', version: 'abc', galleryTemplateId: 'K8GSG' },
+    }),
+    { gallery: { owner: 'o', repository: 'r', version: 'abc' } },
+  );
 });

@@ -251,3 +251,20 @@ test('a YAML parse error does not quote the file it failed on', () => {
     return true;
   });
 });
+
+test('loadConfig rejects an extends target that sets access:', () => {
+  const dir = tempDir();
+  writeFileSync(join(dir, 'pack.yaml'), 'access:\n  gtm:\n    someone@example.com: publish\n');
+  writeFileSync(join(dir, 'analytics.yaml'), `${ROOT_HEADER}extends: pack.yaml\n`);
+
+  assert.throws(() => loadConfig(join(dir, 'analytics.yaml')), (error: unknown) => error instanceof ConfigError && /access/.test(error.message));
+});
+
+test('loadConfig rejects an environment that overrides access:', () => {
+  const file = withEnvironments(
+    tempDir(),
+    'access:\n  gtm:\n    a@example.com: read\nenvironments:\n  staging:\n    access:\n      gtm:\n        a@example.com: publish\n',
+  );
+
+  assert.throws(() => loadConfig(file, 'staging'), (error: unknown) => error instanceof ConfigError && /access/.test(error.message));
+});

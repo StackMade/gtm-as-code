@@ -18,6 +18,10 @@ export const SCOPES = {
   gtmPublish: 'https://www.googleapis.com/auth/tagmanager.publish',
   ga4Edit: 'https://www.googleapis.com/auth/analytics.edit',
   ga4Readonly: 'https://www.googleapis.com/auth/analytics.readonly',
+  /** GTM has no read-only scope for user permissions, so `plan` and `drift` need this one too when `access:` is declared. */
+  gtmManageUsers: 'https://www.googleapis.com/auth/tagmanager.manage.users',
+  ga4ManageUsers: 'https://www.googleapis.com/auth/analytics.manage.users',
+  ga4ManageUsersReadonly: 'https://www.googleapis.com/auth/analytics.manage.users.readonly',
 } as const;
 
 export class GoogleAuthError extends Error {
@@ -34,6 +38,34 @@ export async function authorize(scopes: string[]): Promise<AuthClient> {
     return await auth.getClient();
   } catch (error) {
     throw new GoogleAuthError(describeAuthFailure(error), { cause: error });
+  }
+}
+
+/**
+ * Like `authorize`, plus the email of the identity the requests run as, or `null` when the
+ * credential does not name one: user ADC from `gcloud auth application-default login`, and
+ * Workload Identity Federation without service-account impersonation. `getCredentials()` reads
+ * `client_email` off a service-account key, the target of impersonated credentials, the email in
+ * an external account's `service_account_impersonation_url`, or the GCE metadata server. Its result
+ * also carries the private key of a key file, so only `client_email` is read from it.
+ */
+export async function authorizeWithPrincipal(scopes: string[]): Promise<{ client: AuthClient; principal: string | null }> {
+  const auth = new GoogleAuth({ scopes });
+  let client: AuthClient;
+  try {
+    client = await auth.getClient();
+  } catch (error) {
+    throw new GoogleAuthError(describeAuthFailure(error), { cause: error });
+  }
+  return { client, principal: await principalOf(auth) };
+}
+
+export async function principalOf(auth: GoogleAuth): Promise<string | null> {
+  try {
+    const email = (await auth.getCredentials()).client_email;
+    return email ? email.toLowerCase() : null;
+  } catch {
+    return null;
   }
 }
 

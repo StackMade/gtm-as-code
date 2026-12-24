@@ -1,0 +1,137 @@
+# Fixture for the sandbox idempotency check (.github/workflows/sandbox-idempotency.yml).
+# It declares at least one resource of every kind the tool manages, so applying it twice must
+# leave nothing to plan. The ids come from the environment: the sandbox's ids stay out of the repo.
+version: 1
+
+project:
+  name: gtm-as-code sandbox idempotency
+
+google:
+  gtm:
+    accountId: ${GTM_ACCOUNT_ID}
+    containerId: ${GTM_CONTAINER_ID}
+  ga4:
+    propertyId: ${GA4_PROPERTY_ID}
+    # Set by hand: the sandbox property has no web stream to derive it from.
+    measurementId: G-IDEMPOTENT1
+
+events:
+  idem_sign_up:
+    description: Fixture event, compiles to a data layer variable, a custom event trigger and a GA4 event tag.
+    keyEvent: true
+    parameters:
+      idem_method:
+        type: string
+        dimension: true
+    consent:
+      status: needed
+      types: [analytics_storage]
+
+gtm:
+  builtInVariables:
+    - Page Path
+    - Click Text
+    - Scroll Depth Threshold
+    - Scroll Depth Units
+    - Scroll Direction
+    - Percent Visible
+    - On-Screen Duration
+    - First Time Visible
+    - Last Time Visible
+    - Video Provider
+    - Video URL
+    - Video Title
+    - Video Duration
+    - Video Percent
+    - Video Visible
+    - Video Status
+    - Video Current Time
+  environments:
+    idem-staging:
+      url: https://staging.example.com
+      enableDebug: true
+  folders:
+    idem-folder: {}
+  # Imported from the community gallery and tracked in .analytics/state.json, which teardown.yaml
+  # shares, so declaring nothing there deletes it after the tag below.
+  templates:
+    idem-consent-mode:
+      gallery: { owner: gtm-templates-simo-ahava, repository: consent-mode, version: 2363063bd8cac24c856273b3e2b4714b0b2587a5 }
+      acknowledgePermissions: true
+  variables:
+    idem constant:
+      type: constant
+      value: fixture
+      folder: idem-folder
+  triggers:
+    idem nav click:
+      type: linkClick
+      folder: idem-folder
+      filter:
+        - { variable: "{{Click Text}}", operator: contains, value: "Sign up" }
+        - { variable: "{{Page Path}}", operator: startsWith, value: "/admin", negate: true }
+        - { variable: "{{Click Text}}", operator: matchesRegex, value: "^join", ignoreCase: true }
+    idem scroll:
+      type: scrollDepth
+    idem consent init:
+      type: consentInit
+    idem visible:
+      type: elementVisibility
+      selectorType: CSS
+      elementSelector: "#pricing"
+  tags:
+    idem google tag:
+      type: googleTag
+      measurementId: G-IDEMPOTENT1
+      trigger: ["Initialization - All Pages"]
+      consent: { status: notNeeded }
+    idem linker:
+      type: conversionLinker
+      linkerDomains: [example.com, example.org]
+      urlPassthrough: true
+      trigger: ["All Pages"]
+    idem consent default:
+      type: template
+      template: idem-consent-mode
+      parameter:
+        - { type: template, key: command, value: default }
+      trigger: [idem consent init]
+    idem pixel:
+      type: customImage
+      url: https://example.com/pixel.gif
+      trigger: [idem nav click]
+      exceptTrigger: [idem scroll]
+
+ga4:
+  dimensions:
+    idem_plan:
+      scope: user
+      parameter: idem_plan
+  metrics:
+    idem_score:
+      scope: event
+      parameter: idem_score
+      measurementUnit: STANDARD
+  keyEvents:
+    idem_purchase: {}
+  audiences:
+    Idem signed up:
+      description: Fixture audience
+      membershipDurationDays: 30
+      filterClauses:
+        - clauseType: INCLUDE
+          scope: AUDIENCE_FILTER_SCOPE_ACROSS_ALL_SESSIONS
+          filter:
+            event: { eventName: idem_sign_up }
+  calculatedMetrics:
+    idemRatio:
+      displayName: Idem ratio
+      metricUnit: STANDARD
+      formula: "(eventCount / 2.0)"
+  channelGroups:
+    Idem channels:
+      description: Fixture channel group
+      groupingRule:
+        - displayName: Idem email
+          expression:
+            filter: { fieldName: eachScopeDefaultChannelGroup, string: { matchType: EXACT, value: Email } }

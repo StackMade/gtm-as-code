@@ -14,3 +14,8 @@ test('unrecognized status has no fabricated remediation line', () => {
   const error = new Ga4ApiError('list keyEvents', 'p1', 'INTERNAL');
   assert.equal(error.message, 'Unable to list keyEvents "p1".\n\nGoogle API:\nINTERNAL');
 });
+
+test('a denied access-binding call asks for the property Administrator role, not Editor access', () => {
+  assert.match(new Ga4ApiError('list accessBindings', '5', 'PERMISSION_DENIED').message, /Administrator role on this GA4 property/);
+  assert.match(new Ga4ApiError('create customDimension', 'x', 'PERMISSION_DENIED').message, /needs Editor access/);
+});

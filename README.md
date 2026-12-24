@@ -15,9 +15,8 @@ GA4 resources in a YAML file, review the diff with `plan`, and apply it, Terrafo
 ## Status
 
 Pre-1.0 and published on npm. Every command in the [CLI reference](#cli-reference) works, and the
-GTM and GA4 payloads were verified against a real container and property. Trigger `filter`
-conditions are the exception: they were checked against the API's discovery document, not a live
-container. Breaking changes can land in any 0.x release, so read [CHANGELOG.md](./CHANGELOG.md)
+GTM and GA4 payloads were verified against a real container and property, trigger `filter`
+conditions included. Breaking changes can land in any 0.x release, so read [CHANGELOG.md](./CHANGELOG.md)
 before upgrading. See [ROADMAP.md](./ROADMAP.md) and the
 [Roadmap section below](#roadmap--not-yet-implemented) for what isn't built yet. Check there before
 assuming a feature exists.
@@ -51,6 +50,7 @@ analytics/.env.analytics.example
 `analytics/analytics.yaml` starts out empty, ready for you to fill in:
 
 ```yaml
+# yaml-language-server: $schema=https://cdn.jsdelivr.net/npm/@stackmade/gtm-as-code@0/schema/analytics-v1.schema.json
 version: 1
 
 project:
@@ -150,12 +150,30 @@ Federation.
 You don't need to pick scopes yourself. `plan` requests read-only scopes (`tagmanager.readonly`,
 `analytics.readonly`), `apply` requests edit scopes (`tagmanager.edit.containers`,
 `analytics.edit`), and `publish` and `rollback` request `tagmanager.publish` and
-`tagmanager.edit.containerversions`.
+`tagmanager.edit.containerversions`. A config with an [`access:`](#access-access) block adds the
+user-management scopes; one without it requests exactly the scopes listed here.
 
 ## Configuration reference
 
 The config file is looked up as `analytics.yaml` or `analytics/analytics.yaml` in the current
 directory, or you can point at a specific file with `-c, --config <path>`.
+
+### Editor support
+
+The package ships a JSON Schema for the config file. With the
+[YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml) for VS Code,
+or any editor that uses `yaml-language-server`, put this comment on the first line of
+`analytics.yaml` to get completion, hover docs and inline errors:
+
+```yaml
+# yaml-language-server: $schema=https://cdn.jsdelivr.net/npm/@stackmade/gtm-as-code@0/schema/analytics-v1.schema.json
+```
+
+`gtm-code init` writes this line for you. The `v1` in the file name is the config's `version`, and
+`@0` follows the latest 0.x release of the package. The schema checks the file as written: keys,
+types, enum values and required fields. It does not resolve `extends:`, `--env` or `${VAR}`
+references, and it does not check names that point at other entries (triggers, tags, folders) or
+the GA4 naming lints. `gtm-code validate` remains the full check.
 
 ### Environment variable interpolation
 
@@ -178,6 +196,28 @@ name (a Measurement Protocol secret as `GA4_API_SECRET`, say). The config could 
 A reference with no default that resolves to an unset variable fails validation. Keep real
 account, container, and property IDs, and any secrets, out of the YAML. Put them in environment
 variables instead, as `init`'s scaffold does.
+
+### Renaming a resource (`moved:`)
+
+The config key is a resource's identity, so changing it plans a delete of the old object and a
+create of a new one. For a GA4 custom dimension that means the old one is archived and the new one
+starts with no data. To rename instead, change the key and add a `moved:` entry:
+
+```yaml
+moved:
+  - { kind: gtm.tag, from: "GA4 - lead", to: generate_lead }
+  - { kind: ga4.dimension, from: plan, to: plan_type }
+```
+
+`plan` then shows one update, marked `(renamed from ...)`, and `apply` renames the object in place.
+`kind` is the resource type that `plan --format json` prints. Once applied, the entry does nothing
+and you can delete it.
+
+`ga4.keyEvent`, `ga4.calculatedMetric` and `ga4.eventCreateRule` can't be renamed: GA4 does not let
+you change the field their id comes from, or `apply` does not update it. Events can't be moved as a
+whole either; move the trigger and tag an event compiles to one by one. `validate` rejects an entry
+that repeats a `from` or a `to`, renames something to itself, or chains two renames; `plan` rejects
+one whose `to` is not declared, whose `from` still is, or whose old and new names both exist live.
 
 ### Config composition (`extends:`)
 
@@ -235,6 +275,69 @@ environments carry no stamp, so this tool never lists, updates or deletes them.
 
 This is separate from the config-level `environments:` block below, which is about which container
 a run targets. The two are unrelated and can be used together or apart.
+
+### Gallery templates
+
+A tag type that GTM doesn't ship comes from a template in the
+[Community Template Gallery](https://tagmanager.google.com/gallery/). Declare the template under
+`gtm.templates`, then use it from a tag with `type: template`:
+
+```yaml
+gtm:
+  templates:
+    consent-mode:
+      gallery: { owner: gtm-templates-simo-ahava, repository: consent-mode, version: 2363063bd8cac24c856273b3e2b4714b0b2587a5 }
+      acknowledgePermissions: true
+  triggers:
+    consent init:
+      type: consentInit
+  tags:
+    consent default:
+      type: template
+      template: consent-mode
+      parameter:                       # GTM's own parameter list, passed through as written
+        - { type: template, key: command, value: default }
+      trigger: [consent init]
+```
+
+`gallery` names the GitHub repository the template lives in. `version` is a full 40-character
+commit sha, and it has to be one of the versions listed in the repository's `metadata.yaml`. The
+gallery doesn't import any other commit, and GTM answers an unlisted sha with "Not found or
+permission denied".
+
+`acknowledgePermissions: true` is required. Importing a template grants it the permissions it
+declares, such as injecting scripts or reading cookies, so check them in the
+gallery before adding the line. A reviewer then sees that grant in the pull request.
+
+A template tag's `parameter` is the template's own field list in GTM's format: `type`, `key`, and
+`value`, `list` or `map`. Each template defines its own fields, so `validate` checks only that shape,
+not the field names. The quickest way to get them right is to set up the tag once in the GTM UI and
+copy the `parameter` list from the API or a container export. When comparing with GTM, the order of
+keyed entries doesn't matter; the entries of a `list` keep their order. `plan` shows the tag as `template: consent-mode`; `apply` imports the template first and then
+writes the tag with the type GTM assigned it on import (`cvt_` and the template's gallery id).
+
+How templates are tracked:
+
+- A template has no `notes` field to carry an ownership stamp, so `apply` records each one it imports
+  in `.analytics/state.json`, by GTM's `templateId`. Only templates recorded there are ever matched or
+  deleted. A template added in the GTM UI is left alone, and so is a tag built from it.
+- Each workspace imports its own instance of a template, so with two workspaces in one container
+  (for example one per environment) a key records several ids, separated by spaces. Deleting the
+  template in one workspace removes only that workspace's id.
+- If the recorded template no longer exists in the container, `plan` shows it as a create.
+- Removing a template from config deletes it, after the tags that used it are deleted or changed.
+- Each gallery repository can be declared under one key only.
+- A different `version` fails `plan`. Importing again would add a second copy of the template, not
+  upgrade the first, so `gtm-code` doesn't do it. Upgrade the template in the GTM UI, then set
+  `version` to the sha it now reports. The same goes for a changed `owner` or `repository`, which
+  is a different template: give it a new key.
+- Renaming a template's key with `moved:` (`kind: gtm.template`) only relabels the state entry.
+  Nothing in GTM changes.
+
+Templates written from a `.tpl` file on disk aren't supported, and neither is a template created
+in the GTM UI. `pull` can't read templates or the tags built from them back from GTM, so a full
+`pull` copies the existing `gtm.templates` block and every `type: template` tag into the config it
+writes, as they were. `adopt` skips them.
 
 ### Environments
 
@@ -297,10 +400,93 @@ One run covers one environment. To apply to several, run the command once per en
 resolution happens before validation, so every command downstream sees an ordinary config with one
 container and one property, `state.json` included.
 
+### Access (`access:`)
+
+> Only partly checked against a live container. Listing GTM user permissions and the plan built
+> from it were run against a sandbox container. Every write, and everything on the GA4 side, is
+> built from Google's API reference and tested against mocked clients only. Try it on a sandbox
+> container and property before pointing it at production.
+
+`access:` declares who may use this config's GTM container and GA4 property:
+
+```yaml
+access:
+  gtm:
+    analyst@example.com: read            # read | edit | approve | publish, on this container only
+  ga4:
+    analyst@example.com: [analyst]       # one role or a list, on this property only
+    lead@example.com: editor             # viewer | analyst | editor | admin | no-cost-data | no-revenue-data
+```
+
+Changes take effect when `apply` writes them. GTM user permissions are not part of the workspace, so
+`publish` doesn't gate them and `rollback` doesn't undo them.
+
+Emails are lower-cased. GA4 roles are Google's predefined roles: `analyst` means
+`predefinedRoles/analyst`. `plan` shows each user as a `gtm.userPermission` or `ga4.accessBinding`
+resource, with the email as its id, in all three output formats and in `drift`.
+
+What it changes, and what it leaves alone:
+
+- It changes only the users it manages. A user is managed when `access:` lists them, or when an earlier `apply`
+  granted them access from this config and recorded them in `.analytics/state.json`. Everyone else
+  with access is never listed, changed or revoked. Listing a user who already has access plans an
+  update, or nothing if it already matches, and `apply` records them from then on.
+  A recorded user who is no longer listed and has no access left, for example because someone
+  revoked it in the Google UI, is dropped from the state file on the next `apply`.
+- In GTM it changes only this container. `apply` reads the user's account record just before writing,
+  replaces the entry for this config's container, and sends every other container entry and the
+  account-level access back unchanged. A user new to the account is added with account access
+  `user`. Revoking removes this container's entry. It never deletes the user from the account,
+  because that would remove them from every container.
+- In GA4 it changes only this property. `apply` creates, updates or deletes the user's property-level
+  access binding. Account-level bindings are never read or written. Group bindings are ignored.
+
+Guards:
+
+- Revoking access, which is what removing a user from `access:` does, needs
+  `--allow-revoke-access` on top of `--allow-destroy`.
+- The identity `gtm-code` runs as can't appear in `access:`. It needs GTM account Administrator and
+  GA4 Administrator rights to manage users, and a config change must not be able to lower them.
+  `plan` reads that identity from the credential: `client_email` of a service-account key, the
+  target of impersonated credentials, or the service account in
+  `service_account_impersonation_url` for Workload Identity Federation. User credentials from
+  `gcloud auth application-default login`, and Workload Identity Federation without
+  impersonation, name no email. With those, a config that declares `access:` fails `plan`,
+  because the check can't run. Impersonate a service account instead.
+- A GTM account administrator can't be managed here, listed or not. `plan` fails naming the email,
+  because a container permission doesn't limit an administrator.
+- A managed GA4 user with more than one access binding on the property fails `plan`. Changing or
+  revoking one binding would leave the other in place, so remove the extra one in GA4 first.
+- Removing the whole `access:` block while `.analytics/state.json` still records users fails
+  `plan`. Without the block nothing reads or revokes their access. Declare `access: {}` to plan the
+  revokes.
+- `access:` is root-only. An `extends:` target can't set it, and an `environments:` entry can't
+  override it. With environments, the block applies to whichever container and property `--env`
+  selects.
+
+Scopes: with `access:` declared, `plan` and `drift` add `tagmanager.manage.users` and
+`analytics.manage.users.readonly`, and `apply` adds `tagmanager.manage.users` and
+`analytics.manage.users`. GTM has no read-only scope for user permissions, so `plan` holds a write
+scope for them. It still makes no writes. `plan` lists GTM user permissions once per run, for the
+whole account.
+
+`plan` reads a section only when it lists users or `.analytics/state.json` still records users for
+it. A config that manages only GTM users never lists GA4 access bindings, so it doesn't need the
+GA4 Administrator role, and the other way round.
+
+Listing GTM user permissions works with the account's User role. Granting, changing and revoking
+need the Administrator role, and GTM answers a non-administrator with NOT_FOUND ("Not found or
+permission denied") rather than PERMISSION_DENIED. Listing GA4 access bindings needs the GA4
+Administrator role.
+
+`pull` and `adopt` don't handle access. `pull` keeps an existing `access:` block as written and
+does not generate one.
+
 ### Schema
 
 ```yaml
-version: 1                     # only 1 is accepted
+version: 1                     # the config format; only 1 exists. A newer one fails with a
+                               # message to upgrade gtm-code
 
 project:
   name: string
@@ -322,6 +508,15 @@ environments:                  # optional, see Environments above; needs --env <
       ga4: {}                  # may differ per environment
     ga4: {}
 
+moved:                         # optional, see Renaming a resource above
+  - { kind: string, from: string, to: string }
+
+access:                        # optional, root config only, see Access above
+  gtm:
+    <email>: read | edit | approve | publish
+  ga4:
+    <email>: <role> | [<role>, ...]  # viewer | analyst | editor | admin | no-cost-data | no-revenue-data
+
 events:
   <event_name>:
     description: string        # optional
@@ -340,6 +535,10 @@ gtm:
   builtInVariables: [string, ...]  # optional, GTM display names e.g. "Click Text", "Page Path"
   environments:
     <name>: { url: string, enableDebug: boolean, protected: boolean }
+  templates:                   # community-gallery templates, see Gallery templates above
+    <key>:
+      gallery: { owner: string, repository: string, version: string }  # version: a 40-character sha
+      acknowledgePermissions: true                                    # required
   folders:
     <name>: {}
   variables:
@@ -365,10 +564,14 @@ gtm:
       # setupTags/teardownTags (optional) reference other tag names, mapping to GTM's
       #   setupTag/teardownTag tag sequencing
       # folder (optional, on variables/triggers/tags too) references a name under gtm.folders
-      # protected (optional, on any gtm.* resource) requires --allow-destroy-protected, on top of
+      # protected (optional, on any gtm.* resource but a template) requires --allow-destroy-protected, on top of
       #   --allow-destroy, before apply may delete it
       # consent (required on ga4Event/googleTag tags) maps to GTM's consentSettings; types is only
       #   allowed when status is needed
+      # type: conversionLinker takes linkerDomains: [string, ...] (turns on cross-domain linking)
+      #   and urlPassthrough: boolean, both optional
+      # type: template takes template: <key under gtm.templates> and parameter: [{ type, key,
+      #   value | list | map }, ...], both required and allowed on no other type
 
 ga4:
   dimensions:
@@ -475,9 +678,11 @@ far as the API.
 `gtm.builtInVariables` is enable-only: `plan`/`drift` report a name listed but not yet enabled
 remotely, `apply` enables it. Names not in the config are left alone — enabling one by hand in the
 GTM UI is never reported as drift, and `apply` never disables one. A name listed twice counts once.
-Only the click/page/form/error/history/debug set is supported today (see
-`src/providers/google/gtm/builtin-variables.ts` for the exact list); scroll depth, element
-visibility, video, and AMP variables aren't yet.
+The names are the ones the GTM UI shows, from the page, click, form, error, history, debug, scroll
+depth, element visibility and video groups (see `src/providers/google/gtm/builtin-variables.ts`
+for the exact list). Element visibility uses its UI names: `Percent Visible`, `On-Screen
+Duration`, `First Time Visible`, `Last Time Visible`. AMP variables are not supported, because a
+web container rejects them.
 
 A tag's `trigger`/`exceptTrigger` can reference GTM's built-in triggers by name (`"All Pages"`,
 `"Initialization - All Pages"`) without declaring them under `gtm.triggers`. These trigger objects
@@ -619,7 +824,8 @@ Global flags, available on every command:
 
 Interactively scaffolds `analytics/analytics.yaml`, `analytics/README.md`, and
 `analytics/.env.analytics.example`. If `analytics/analytics.yaml` already exists, asks before
-overwriting.
+overwriting. The generated config starts with a `# yaml-language-server` comment that points editors at the
+JSON Schema (see [Editor support](#editor-support)).
 
 ### `gtm-code validate`
 
@@ -655,7 +861,7 @@ The read-only, CI-friendly sibling of `plan`. Authorizes with the same read-only
 live state against config, and reports whether they've diverged, without printing the full plan
 detail `plan` does. Exit code `1` if drift is found (or on error), `0` if clean.
 
-### `gtm-code apply [--auto-approve] [--allow-destroy] [--allow-destroy-protected]`
+### `gtm-code apply [--auto-approve] [--allow-destroy] [--allow-destroy-protected] [--allow-revoke-access]`
 
 Runs the same diff as `plan`, then executes it. Dependency cycles are rejected by `validate` and
 `plan` before any API calls, and by `apply` before any writes. Deletes go first (environments, tags,
@@ -666,7 +872,9 @@ says which flag it wanted rather than waiting: a scripted run passes `--auto-app
 `--allow-destroy` if the plan deletes anything.
 
 `apply` only writes to the GTM workspace. Nothing reaches the live container until you run
-`gtm-code publish`. Before writing anything, `apply` also checks whether the workspace has changes
+`gtm-code publish`. The exception is [`access:`](#access-access): GTM user permissions are not
+part of the workspace, so a grant or revoke takes effect as soon as `apply` writes it, and
+`publish` and `rollback` don't cover it. Before writing anything, `apply` also checks whether the workspace has changes
 it can't safely merge, most likely from someone editing the same workspace in the GTM UI, and
 refuses to proceed if it finds any rather than overwriting them.
 
@@ -689,6 +897,10 @@ A resource marked `protected: true` in config needs `--allow-destroy-protected` 
 the rest of the plan. GTM resources carry the flag in their own `notes` field, alongside the
 existing ownership metadata; GA4 has no such field, so its flag lives in `.analytics/state.json`
 instead (see [State](#state)).
+
+Revoking a user's access, a delete of a `gtm.userPermission` or `ga4.accessBinding`, needs
+`--allow-revoke-access` on top of `--allow-destroy`. Access changes are written after everything
+else in the run. See [Access](#access-access).
 
 ### `gtm-code publish`
 
@@ -778,6 +990,12 @@ field). GTM ownership, and its own `protected` flag, are tracked differently, vi
 this tool writes onto each GTM object it manages. Resources not tracked as managed are never
 touched or deleted.
 
+It also records the gallery templates `apply` imported, by `templateId`, because a GTM template has
+no `notes` field to stamp. A template it doesn't record is never deleted.
+
+It also records the users an `access:` block has granted access to, per container and property, so
+that removing one from the block plans a revoke. Users it doesn't record are never revoked.
+
 `apply` holds an exclusive lock (`.analytics/state.json.lock`) for the duration of the run. Two
 concurrent `apply`s against the same state file can't interleave writes: the second one fails fast
 with a clear error instead of corrupting the file. A run killed outright leaves its lock behind;
@@ -816,7 +1034,8 @@ change for this package.
 (`gtm.folder`, `gtm.environment`, `gtm.variable`, `gtm.trigger`, `gtm.tag`, `ga4.dimension`,
 `ga4.metric`, `ga4.keyEvent`, `ga4.audience`, `ga4.eventCreateRule`, `ga4.eventEditRule`,
 `ga4.calculatedMetric`, `ga4.channelGroup`, `ga4.measurementProtocolSecret`). `id` is the logical id
-from your config, the same one that appears as a YAML key under `events:`, `gtm:`, or `ga4:`.
+from your config, the same one that appears as a YAML key under `events:`, `gtm:`, or `ga4:`. An
+update that renames a resource through `moved:` also carries `movedFrom`, the old id.
 
 `--format markdown` prints a one-line counts summary and a table with the same three columns,
 formatted so a caller can post it as a PR comment as-is:
@@ -834,6 +1053,35 @@ formatted so a caller can post it as a PR comment as-is:
 Exit codes: `0` when the plan has no changes, `2` when it does, `1` on error, the same three-way
 convention as `terraform plan -detailed-exitcode`. `apply` and `rollback` use the plain `0`/`1`
 convention instead: once they've run, there's no "pending" state left to signal.
+
+## Stability
+
+What you can build on, and what may change. The package is still `0.x`. Until 1.0, a breaking
+change to anything listed as stable is released as a minor version with the break named in its
+changelog entry. From 1.0 it needs a major version.
+
+Stable:
+
+- The config format, as `version: 1` and the published JSON Schema define it. New optional keys
+  can be added. A change that makes a working config fail or mean something else bumps `version`
+  (see [Schema](#schema)) instead of changing version 1.
+- `plan --format json`, and the exit codes of `plan` ([Output contract](#output-contract)),
+  `drift` and `verify` ([CLI reference](#cli-reference)). JSON fields can be added, never removed
+  or renamed.
+- Command names and flags. A flag can be added. One is removed only after a release that warns
+  about it.
+- The ownership stamps: the `managed-by: stackmade/gtm-as-code` and `resource-id:` lines in a GTM
+  object's `notes` (`description` for a GTM environment), and `.analytics/state.json` at state
+  version 1. Changing either would make this tool lose track of objects it created, so neither
+  changes without a migration that rewrites the old form.
+
+Not stable:
+
+- The text output of every command, and the wording of `--format markdown`. Read them, don't parse
+  them.
+- Anything under `dist/`. The package exposes the `gtm-code` binary only. It has no programmatic
+  entry point, and importing its modules is unsupported.
+- Error messages.
 
 ## CI/CD
 
@@ -907,15 +1155,14 @@ GA4 ownership tracking works in CI as long as `.analytics/state.json` is committ
 
 Not available yet. These are known gaps, so please don't file a bug for them:
 
-- `gtm-code migrate`, and rename support (a rename is currently a delete and a create)
-- Scroll depth, element visibility, video and AMP built-in variables
+- `gtm-code migrate`
+- AMP built-in variables (a web container rejects them)
 - The `urlMatches` trigger filter operator
-- GTM custom templates; conversion linker and community-gallery template tags (their payloads need
-  fields, like Floodlight ids or a gallery template's own parameter schema, this tool can't
-  live-verify against a sandbox container). See [Schema](#schema) for what is covered
+- Custom templates from a `.tpl` file. Community-gallery templates are supported, see
+  [Gallery templates](#gallery-templates)
 - A single run writing to more than one container or property at once. Several environments mean
   several runs, one per `--env`; see [Environments](#environments)
-- Access as code (GTM user permissions, GA4 access bindings)
+- Access as code (`access:`) is built but has not been checked against a live container or property
 
 There is deliberately no `action.yml` in this repository. The GitHub Action ships from
 [StackMade/gtm-as-code-action](https://github.com/StackMade/gtm-as-code-action) so that its version

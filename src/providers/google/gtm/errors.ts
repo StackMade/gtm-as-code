@@ -12,7 +12,11 @@ export class GtmApiError extends Error {
 
   private static format(action: string, resourceId: string, status: string): string {
     const parts = [`Unable to ${action} "${resourceId}".`, '', 'Google API:', status];
-    const hint = REMEDIATION[status];
+    // GTM answers a user-management call from a non-administrator with NOT_FOUND ("Not found or permission denied").
+    const managesUsers = (status === 'PERMISSION_DENIED' || status === 'NOT_FOUND') && /permission|access/.test(action);
+    const hint = managesUsers
+      ? 'Managing users needs the Administrator role on this GTM account. GTM reports a missing role here as NOT_FOUND.'
+      : REMEDIATION[status];
     if (hint) parts.push('', hint);
     return parts.join('\n');
   }

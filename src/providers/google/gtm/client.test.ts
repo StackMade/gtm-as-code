@@ -262,3 +262,35 @@ test('listManaged sees resources that only appear on a later page', async () => 
     ['purchase'],
   );
 });
+
+test('listUserPermissions lists the account once, following nextPageToken', async () => {
+  const auth = pagingAuth([
+    { userPermission: [{ emailAddress: 'a@example.com' }], nextPageToken: 'page-2' },
+    { userPermission: [{ emailAddress: 'b@example.com' }] },
+  ]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const client = new GtmClient(auth as any, ref);
+
+  const permissions = await client.listUserPermissions();
+
+  assert.deepEqual(permissions.map((p) => p.emailAddress), ['a@example.com', 'b@example.com']);
+  assert.deepEqual(auth.tokens, [undefined, 'page-2']);
+});
+
+test('updateUserPermission PUTs the whole record to its path and wraps failures in GtmApiError', async () => {
+  const calls: Array<{ url: string; method?: string }> = [];
+  const auth = {
+    request: async (options: { url: string; method?: string }) => {
+      calls.push(options);
+      throw { response: { data: { error: { status: 'PERMISSION_DENIED' } } } };
+    },
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const client = new GtmClient(auth as any, ref);
+
+  await assert.rejects(
+    () => client.updateUserPermission('accounts/1/user_permissions/9', { emailAddress: 'a@example.com' }),
+    (error: unknown) => error instanceof Error && error.name === 'GtmApiError' && /a@example\.com[\s\S]*PERMISSION_DENIED/.test(error.message),
+  );
+  assert.deepEqual(calls.map((c) => [c.method, c.url]), [['PUT', 'https://www.googleapis.com/tagmanager/v2/accounts/1/user_permissions/9']]);
+});

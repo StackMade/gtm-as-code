@@ -688,7 +688,7 @@ gtm:
   assert.throws(() => validate(`
 gtm:
   tags:
-    t: { type: conversionLinker, consent: { status: notNeeded } }
+    t: { type: floodlightCounter, consent: { status: notNeeded } }
 `), ConfigError);
 });
 
@@ -825,5 +825,227 @@ gtm:
       assert.match(error.body.at(-1)?.value ?? '', /not support yet/);
       return true;
     },
+  );
+});
+
+test('moved: a rename entry validates and is returned as written', () => {
+  const config = validate(`
+moved:
+  - { kind: gtm.tag, from: old tag, to: new tag }
+  - { kind: ga4.dimension, from: plan, to: plan_type }
+`);
+  assert.deepEqual(config.moved, [
+    { kind: 'gtm.tag', from: 'old tag', to: 'new tag' },
+    { kind: 'ga4.dimension', from: 'plan', to: 'plan_type' },
+  ]);
+});
+
+test('moved: a config without the block has no moved key', () => {
+  assert.equal(validate('').moved, undefined);
+});
+
+test('moved: kinds with an immutable id are refused, naming why', () => {
+  for (const kind of ['ga4.keyEvent', 'ga4.calculatedMetric', 'ga4.eventCreateRule']) {
+    assert.throws(() => validate(`\nmoved:\n  - { kind: ${kind}, from: a, to: b }\n`), (error: unknown) => {
+      assert.ok(error instanceof ConfigError);
+      assert.match(String(error.message), /Cannot be renamed/);
+      return true;
+    });
+  }
+});
+
+test('moved: an unknown kind, from equal to, a repeated from or to, and a chain all fail', () => {
+  const bad = [
+    '  - { kind: gtm.tags, from: a, to: b }',
+    '  - { kind: gtm.tag, from: a, to: a }',
+    '  - { kind: gtm.tag, from: a, to: b }\n  - { kind: gtm.tag, from: a, to: c }',
+    '  - { kind: gtm.tag, from: a, to: c }\n  - { kind: gtm.tag, from: b, to: c }',
+    '  - { kind: gtm.tag, from: a, to: b }\n  - { kind: gtm.tag, from: b, to: c }',
+    '  - { kind: gtm.tag, from: a }',
+  ];
+  for (const entries of bad) assert.throws(() => validate(`\nmoved:\n${entries}\n`), ConfigError, entries);
+});
+
+test('moved: the same id may be renamed in two different kinds', () => {
+  const config = validate(`
+moved:
+  - { kind: gtm.trigger, from: lead, to: generate_lead }
+  - { kind: gtm.tag, from: lead, to: generate_lead }
+`);
+  assert.equal(config.moved?.length, 2);
+});
+
+test('a config written for a newer format says to upgrade, before complaining about its keys', () => {
+  const parsed = parseYaml('analytics.yaml', 'version: 2\nproject: { name: test }\nsomethingNew: true\n');
+  assert.throws(() => validateConfig(parsed), (error: unknown) => {
+    assert.ok(error instanceof ConfigError);
+    assert.match(String(error.message), /upgrade @stackmade\/gtm-as-code/);
+    assert.doesNotMatch(String(error.message), /Unknown property/);
+    return true;
+  });
+});
+
+test('a missing or non-integer version is reported as expected 1', () => {
+  for (const version of ['', 'version: "1"\n', 'version: 0\n', 'version: 1.5\n']) {
+    const parsed = parseYaml('analytics.yaml', `${version}project: { name: test }\n`);
+    assert.throws(() => validateConfig(parsed), /Expected/);
+  }
+});
+
+test('access: emails are lower-cased, a single GA4 role becomes a list, roles are sorted and deduplicated', () => {
+  const config = validate(`
+access:
+  gtm:
+    Analyst@Example.com: read
+  ga4:
+    Analyst@Example.com: analyst
+    lead@example.com: [editor, analyst, editor]
+`);
+  assert.deepEqual(config.access, {
+    gtm: { 'analyst@example.com': 'read' },
+    ga4: { 'analyst@example.com': ['analyst'], 'lead@example.com': ['analyst', 'editor'] },
+  });
+});
+
+test('access: a config without the block has no access key, and an empty block is an empty access list', () => {
+  assert.equal(validate('').access, undefined);
+  assert.deepEqual(validate('\naccess: {}\n').access, { gtm: {}, ga4: {} });
+});
+
+test('access: unknown keys, bad permissions and roles, non-email keys, empty role lists and case duplicates fail', () => {
+  const bad = [
+    'access:\n  gmt: {}',
+    'access:\n  gtm:\n    a@example.com: admin',
+    'access:\n  gtm:\n    a@example.com: noAccess',
+    'access:\n  ga4:\n    a@example.com: [owner]',
+    'access:\n  ga4:\n    a@example.com: []',
+    'access:\n  gtm:\n    not-an-email: read',
+    'access:\n  gtm:\n    a@example.com: read\n    A@example.com: edit',
+  ];
+  for (const yaml of bad) assert.throws(() => validate(`\n${yaml}\n`), ConfigError, yaml);
+});
+
+test('access: an unknown section suggests the closest one', () => {
+  assert.throws(
+    () => validate('\naccess:\n  gtn: {}\n'),
+    (error: unknown) => error instanceof ConfigError && /Did you mean[\s\S]*gtm/.test(error.message),
+  );
+});
+
+const SHA = '2363063bd8cac24c856273b3e2b4714b0b2587a5';
+const TEMPLATE = `
+  templates:
+    consent-mode:
+      gallery: { owner: gtm-templates-simo-ahava, repository: consent-mode, version: ${SHA} }
+      acknowledgePermissions: true
+`;
+
+test('gallery templates: a template and a tag using it validate, with parameters in canonical order', () => {
+  const config = validate(`
+gtm:${TEMPLATE}
+  triggers:
+    consent init: { type: consentInit }
+  tags:
+    consent default:
+      type: template
+      template: consent-mode
+      parameter:
+        - { type: template, key: wait_for_update, value: 500 }
+        - { type: template, key: command, value: default }
+      trigger: [consent init]
+`);
+  assert.deepEqual(config.gtm.templates['consent-mode'], {
+    gallery: { owner: 'gtm-templates-simo-ahava', repository: 'consent-mode', version: SHA },
+    acknowledgePermissions: true,
+  });
+  assert.equal(config.gtm.tags['consent default'].template, 'consent-mode');
+  assert.deepEqual(config.gtm.tags['consent default'].parameter, [
+    { type: 'template', key: 'command', value: 'default' },
+    { type: 'template', key: 'wait_for_update', value: '500' },
+  ]);
+});
+
+test('gallery templates: config without the block has an empty map', () => {
+  assert.deepEqual(validate('').gtm.templates, {});
+});
+
+for (const [name, entry, pattern] of [
+  ['acknowledgePermissions is missing', `gallery: { owner: o, repository: r, version: ${SHA} }`, /grants it the permissions it declares/],
+  ['acknowledgePermissions is false', `gallery: { owner: o, repository: r, version: ${SHA} }\n      acknowledgePermissions: false`, /acknowledgePermissions: true/],
+  ['version is not a full sha', 'gallery: { owner: o, repository: r, version: v1.2 }\n      acknowledgePermissions: true', /40-character lowercase commit sha/],
+  ['version is an uppercase sha', `gallery: { owner: o, repository: r, version: ${SHA.toUpperCase()} }\n      acknowledgePermissions: true`, /40-character/],
+  ['gallery has an unknown key', `gallery: { owner: o, repository: r, version: ${SHA}, host: github.com }\n      acknowledgePermissions: true`, /host/],
+  ['a .tpl file is given', `file: consent.tpl\n      acknowledgePermissions: true`, /file/],
+] as const) {
+  test(`gallery templates: rejected when ${name}`, () => {
+    assert.throws(
+      () => validate(`\ngtm:\n  templates:\n    t:\n      ${entry}\n`),
+      (error: unknown) => error instanceof ConfigError && pattern.test(error.message),
+    );
+  });
+}
+
+for (const [name, tag, pattern] of [
+  ['template tag without template', '{ type: template, parameter: [] }', /template/],
+  ['template tag without parameter', '{ type: template, template: consent-mode }', /list of GTM parameters/],
+  ['template tag naming an undeclared template', '{ type: template, template: consent-mod, parameter: [] }', /Unknown template[\s\S]*consent-mode/],
+  ['parameter entry without type', '{ type: template, template: consent-mode, parameter: [{ key: command, value: default }] }', /type/],
+  ['parameter entry without key', '{ type: template, template: consent-mode, parameter: [{ type: template, value: default }] }', /key/],
+  ['another tag type with template', '{ type: customImage, url: "https://e.com/p.gif", template: consent-mode }', /Only on a template tag/],
+  ['another tag type with parameter', '{ type: customImage, url: "https://e.com/p.gif", parameter: [] }', /Only on a template tag/],
+] as const) {
+  test(`gallery templates: rejects a ${name}`, () => {
+    assert.throws(
+      () => validate(`\ngtm:${TEMPLATE}  tags:\n    t: ${tag}\n`),
+      (error: unknown) => error instanceof ConfigError && pattern.test(error.message),
+    );
+  });
+}
+
+test('gallery templates: a template key can be renamed with moved:', () => {
+  const config = validate(`
+moved:
+  - { kind: gtm.template, from: consent, to: consent-mode }
+`);
+  assert.deepEqual(config.moved, [{ kind: 'gtm.template', from: 'consent', to: 'consent-mode' }]);
+});
+
+test('gallery templates: two keys for the same gallery repository are rejected', () => {
+  assert.throws(
+    () => validate(`\ngtm:${TEMPLATE}    again:\n      gallery: { owner: gtm-templates-simo-ahava, repository: consent-mode, version: ${SHA} }\n      acknowledgePermissions: true\n`),
+    (error: unknown) => error instanceof ConfigError && /Same gallery template as[\s\S]*gtm\.templates\.consent-mode/.test(error.message),
+  );
+});
+
+test('empty exceptTrigger, empty googleTag configParameters and disabled linker options read as absent', () => {
+  const config = validate(`
+gtm:
+  triggers:
+    t: { type: pageview }
+  tags:
+    a: { type: customHtml, html: "<script></script>", trigger: [t], consent: { status: notNeeded }, exceptTrigger: [] }
+    g: { type: googleTag, measurementId: G-ABC, trigger: [t], consent: { status: notNeeded }, configParameters: {} }
+    l: { type: conversionLinker, trigger: [t], consent: { status: notNeeded }, urlPassthrough: false, linkerDomains: [] }
+    m: { type: conversionLinker, trigger: [t], consent: { status: notNeeded }, urlPassthrough: true, linkerDomains: " a.com , b.com " }
+`);
+  assert.equal(config.gtm.tags.a.exceptTrigger, undefined);
+  assert.equal((config.gtm.tags.g as Record<string, unknown>).configParameters, undefined);
+  assert.equal((config.gtm.tags.l as Record<string, unknown>).urlPassthrough, undefined);
+  assert.equal((config.gtm.tags.l as Record<string, unknown>).linkerDomains, undefined);
+  assert.deepEqual((config.gtm.tags.m as Record<string, unknown>).linkerDomains, ['a.com', 'b.com']);
+  assert.equal((config.gtm.tags.m as Record<string, unknown>).urlPassthrough, true);
+});
+
+test('a quoted urlPassthrough is rejected instead of silently ignored', () => {
+  assert.throws(
+    () =>
+      validate(`
+gtm:
+  triggers:
+    t: { type: pageview }
+  tags:
+    l: { type: conversionLinker, trigger: [t], consent: { status: notNeeded }, urlPassthrough: "true" }
+`),
+    ConfigError,
   );
 });

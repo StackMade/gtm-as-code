@@ -16,7 +16,12 @@ export class Ga4ApiError extends Error {
 
   private static format(action: string, resourceId: string, status: string): string {
     const parts = [`Unable to ${action} "${resourceId}".`, '', 'Google API:', status];
-    const hint = status === 'FAILED_PRECONDITION' ? FAILED_PRECONDITION_HINTS.find((h) => action.includes(h.actionContains))?.hint : REMEDIATION[status];
+    const hint =
+      status === 'FAILED_PRECONDITION'
+        ? FAILED_PRECONDITION_HINTS.find((h) => action.includes(h.actionContains))?.hint
+        : status === 'PERMISSION_DENIED' && action.includes('accessBinding')
+          ? 'Managing access needs the Administrator role on this GA4 property.'
+          : REMEDIATION[status];
     if (hint) parts.push('', hint);
     return parts.join('\n');
   }

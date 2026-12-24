@@ -128,11 +128,19 @@ export function toResources(config: AnalyticsConfig): Resource[] {
     resources.push({ id, type, provider: 'google', desiredState });
   };
 
-  for (const [id, def] of Object.entries(config.gtm.folders)) push(id, 'gtm.folder', def);
+  // A folder's name is its key. Anything else an older `pull` wrote, such as `name`, would differ from
+  // the `{}` GTM reads back on every run, so only `protected` is compared.
+  for (const [id, def] of Object.entries(config.gtm.folders)) {
+    const isProtected = (def as { protected?: unknown } | null)?.protected === true;
+    push(id, 'gtm.folder', isProtected ? { protected: true } : {});
+  }
   for (const [id, def] of Object.entries(config.gtm.variables)) push(id, 'gtm.variable', def);
   for (const [id, def] of Object.entries(config.gtm.triggers)) push(id, 'gtm.trigger', def);
   for (const [id, def] of Object.entries(config.gtm.tags)) push(id, 'gtm.tag', def);
   for (const [id, def] of Object.entries(config.gtm.environments)) push(id, 'gtm.environment', def);
+  // Only where the template comes from is compared: `templateData` is GTM's, and the permission
+  // acknowledgement is a config-side gate with nothing live to match.
+  for (const [id, def] of Object.entries(config.gtm.templates)) push(id, 'gtm.template', { gallery: def.gallery });
   for (const [id, def] of Object.entries(config.ga4.dimensions)) push(id, 'ga4.dimension', def);
   for (const [id, def] of Object.entries(config.ga4.metrics)) push(id, 'ga4.metric', def);
   for (const [id, def] of Object.entries(config.ga4.keyEvents)) push(id, 'ga4.keyEvent', def);
@@ -142,6 +150,9 @@ export function toResources(config: AnalyticsConfig): Resource[] {
   for (const [id, def] of Object.entries(config.ga4.calculatedMetrics)) push(id, 'ga4.calculatedMetric', def);
   for (const [id, def] of Object.entries(config.ga4.channelGroups)) push(id, 'ga4.channelGroup', def);
   for (const [id, def] of Object.entries(config.ga4.measurementProtocolSecrets)) push(id, 'ga4.measurementProtocolSecret', def);
+  // `access:` users, keyed by lower-cased email. See providers/google/access.ts for how they are read and written.
+  for (const [email, permission] of Object.entries(config.access?.gtm ?? {})) push(email, 'gtm.userPermission', { permission });
+  for (const [email, roles] of Object.entries(config.access?.ga4 ?? {})) push(email, 'ga4.accessBinding', { roles });
 
   return resources;
 }
