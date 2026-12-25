@@ -347,10 +347,17 @@ function render(result: PlanResult, format: GlobalOptions['format']): void {
   renderText(result);
 }
 
+/** One top-level field an update changes. `before` or `after` is absent when that side has no value. */
+interface FieldChange {
+  field: string;
+  before?: unknown;
+  after?: unknown;
+}
+
 export interface PlanJson {
   hasChanges: boolean;
   counts: PlanResult['counts'];
-  changes: Array<{ operation: Change['operation']; type: string; id: string; movedFrom?: string }>;
+  changes: Array<{ operation: Change['operation']; type: string; id: string; movedFrom?: string; fields?: FieldChange[] }>;
   builtInVariablesToEnable?: string[];
   ga4Settings?: Ga4SettingsDiff;
 }
@@ -369,7 +376,14 @@ export function buildPlanJson({ changes, counts }: ChangeSummary): PlanJson {
     changes: changes.map((change) => {
       const resource = resourceOf(change);
       const movedFrom = change.operation === 'update' ? change.movedFrom : undefined;
-      return { operation: change.operation, type: resource.type, id: resource.id, ...(movedFrom !== undefined ? { movedFrom } : {}) };
+      const fields = change.operation === 'update' ? changedFields(change.before.desiredState, change.after.desiredState) : [];
+      return {
+        operation: change.operation,
+        type: resource.type,
+        id: resource.id,
+        ...(movedFrom !== undefined ? { movedFrom } : {}),
+        ...(fields.length > 0 ? { fields } : {}),
+      };
     }),
   };
 }
@@ -492,15 +506,18 @@ function printLine(symbol: string, action: string, change: Change, showAction: b
   console.log((label.length >= 20 ? `${label} ` : label.padEnd(20)) + resource.id + moved);
 }
 
-function printFieldDiff(before: unknown, after: unknown): void {
+function changedFields(before: unknown, after: unknown): FieldChange[] {
   const beforeObj = (before ?? {}) as Record<string, unknown>;
   const afterObj = (after ?? {}) as Record<string, unknown>;
   const keys = new Set([...Object.keys(beforeObj), ...Object.keys(afterObj)]);
-  for (const key of keys) {
-    const beforeValue = beforeObj[key];
-    const afterValue = afterObj[key];
-    if (JSON.stringify(beforeValue) === JSON.stringify(afterValue)) continue;
-    console.log(`    ${key}: ${describe(beforeValue)} → ${describe(afterValue)}`);
+  return [...keys]
+    .filter((key) => JSON.stringify(beforeObj[key]) !== JSON.stringify(afterObj[key]))
+    .map((field) => ({ field, before: beforeObj[field], after: afterObj[field] }));
+}
+
+function printFieldDiff(before: unknown, after: unknown): void {
+  for (const change of changedFields(before, after)) {
+    console.log(`    ${change.field}: ${describe(change.before)} → ${describe(change.after)}`);
   }
 }
 

@@ -1037,6 +1037,20 @@ change for this package.
 from your config, the same one that appears as a YAML key under `events:`, `gtm:`, or `ga4:`. An
 update that renames a resource through `moved:` also carries `movedFrom`, the old id.
 
+An update that changes a resource's settings carries `fields`, one entry per changed top-level field:
+
+```json
+{
+  "operation": "update",
+  "type": "gtm.tag",
+  "id": "newsletter_pixel",
+  "fields": [{ "field": "html", "before": "<script>a()</script>", "after": "<script>b()</script>" }]
+}
+```
+
+`before` or `after` is missing when the field has no value on that side. The values come from your
+config and the live container, so check what they hold before you post them somewhere public.
+
 `--format markdown` prints a one-line counts summary and a table with the same three columns,
 formatted so a caller can post it as a PR comment as-is:
 
