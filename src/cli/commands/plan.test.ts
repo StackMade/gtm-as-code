@@ -61,6 +61,40 @@ test('buildPlanJson reports hasChanges, counts, and a flat change list', () => {
   });
 });
 
+test('buildPlanJson lists the changed fields of an update, and only those', () => {
+  const update: Change = {
+    operation: 'update',
+    before: { id: 'pixel', type: 'gtm.tag', provider: 'google', desiredState: { type: 'html', html: 'a', folder: 'ads' } },
+    after: { id: 'pixel', type: 'gtm.tag', provider: 'google', desiredState: { type: 'html', html: 'b', paused: true } },
+  };
+
+  // Through JSON, as a consumer reads it: a side without a value is absent.
+  assert.deepEqual(JSON.parse(JSON.stringify(buildPlanJson(resultWith([update])))).changes, [
+    {
+      operation: 'update',
+      type: 'gtm.tag',
+      id: 'pixel',
+      fields: [
+        { field: 'html', before: 'a', after: 'b' },
+        { field: 'folder', before: 'ads' },
+        { field: 'paused', after: true },
+      ],
+    },
+  ]);
+});
+
+test('buildPlanJson leaves fields out of an update that only renames', () => {
+  const state = { scope: 'event', parameter: 'x' };
+  const rename: Change = {
+    operation: 'update',
+    movedFrom: 'old',
+    before: { id: 'new', type: 'ga4.dimension', provider: 'google', desiredState: state },
+    after: { id: 'new', type: 'ga4.dimension', provider: 'google', desiredState: { ...state } },
+  };
+
+  assert.deepEqual(buildPlanJson(resultWith([rename])).changes, [{ operation: 'update', type: 'ga4.dimension', id: 'new', movedFrom: 'old' }]);
+});
+
 test('buildPlanJson reports hasChanges: false with an empty change list', () => {
   assert.deepEqual(buildPlanJson(resultWith([])), { hasChanges: false, counts: { create: 0, update: 0, delete: 0 }, changes: [] });
 });
