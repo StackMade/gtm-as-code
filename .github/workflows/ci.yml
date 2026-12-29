@@ -9,9 +9,15 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run it replaces. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       matrix:
         # The lowest version package.json claims to support, the previous LTS, and the current LTS.
@@ -25,7 +31,9 @@ jobs:
       # Same npm as the release job, pinned for its bundled security fixes (bumped monthly).
       - run: npm install -g npm@12.2.3
       - run: npm ci
+      # Also the type check: same tsconfig as `npm run typecheck`, which only skips the output.
       - run: npm run build
+      # The result does not depend on the Node version, so one leg is enough.
       - run: npm run lint
-      - run: npm run typecheck
+        if: matrix.node-version == 24
       - run: npm test
