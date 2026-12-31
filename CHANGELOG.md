@@ -1,5 +1,12 @@
 # @stackmade/gtm-as-code
 
+## 0.13.1
+
+### Patch Changes
+
+- f3fc6c2: `plan`, `drift`, `apply` and `pull` send their Google reads together instead of one group after another. A `plan` that declares every GA4 setting now waits for 2 round trips, where it waited for 7. The requests are the same. Commands that never sign in, such as `validate`, `docs` and `generate`, no longer load the Google auth library, so they start faster.
+- bc5f626: The npm package no longer contains source maps and `.d.ts` files. The maps pointed at sources that are not in the package, and there is no API to import.
+
 ## 0.13.0
 
 ### Minor Changes
