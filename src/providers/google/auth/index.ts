@@ -1,5 +1,4 @@
-import { GoogleAuth } from 'google-auth-library';
-import type { AuthClient } from 'google-auth-library';
+import type { AuthClient, GoogleAuth, GoogleAuthOptions } from 'google-auth-library';
 
 /**
  * `GoogleAuth` already implements Google's credential discovery chain (ADC,
@@ -31,9 +30,15 @@ export class GoogleAuthError extends Error {
   }
 }
 
+/** Imported on first use: every command loads this file for its scopes and errors, and `validate` or `--version` never authorize. */
+async function googleAuth(options?: GoogleAuthOptions): Promise<GoogleAuth> {
+  const { GoogleAuth } = await import('google-auth-library');
+  return new GoogleAuth(options);
+}
+
 /** Throws GoogleAuthError, never the raw SDK error — that one can stringify request detail. */
 export async function authorize(scopes: string[]): Promise<AuthClient> {
-  const auth = new GoogleAuth({ scopes });
+  const auth = await googleAuth({ scopes });
   try {
     return await auth.getClient();
   } catch (error) {
@@ -50,7 +55,7 @@ export async function authorize(scopes: string[]): Promise<AuthClient> {
  * also carries the private key of a key file, so only `client_email` is read from it.
  */
 export async function authorizeWithPrincipal(scopes: string[]): Promise<{ client: AuthClient; principal: string | null }> {
-  const auth = new GoogleAuth({ scopes });
+  const auth = await googleAuth({ scopes });
   let client: AuthClient;
   try {
     client = await auth.getClient();
@@ -71,7 +76,7 @@ export async function principalOf(auth: GoogleAuth): Promise<string | null> {
 
 /** Project id inferred from the active credential — safe to log. */
 export async function currentProjectId(): Promise<string | null> {
-  const auth = new GoogleAuth();
+  const auth = await googleAuth();
   try {
     return await auth.getProjectId();
   } catch {

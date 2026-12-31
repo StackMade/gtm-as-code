@@ -136,16 +136,13 @@ export async function computePlan(opts: GlobalOptions, scopes: string[], accessS
 
   // Resolved once, up front: `compileEvents` needs the stream's `measurementId` when config doesn't
   // declare one, and `diffGa4Settings`/stream-scoped `listManaged` calls below reuse the same lookup.
-  const resolvedStream = config.ga4.streamWebsiteUrl ? await resolveGa4Stream(ga4, config.ga4.streamWebsiteUrl) : undefined;
+  const [resolvedStream, workspaceId] = await Promise.all([
+    config.ga4.streamWebsiteUrl ? resolveGa4Stream(ga4, config.ga4.streamWebsiteUrl) : undefined,
+    resolveWorkspaceId(auth, config.google.gtm.accountId, config.google.gtm.containerId, config.google.gtm.workspace),
+  ]);
   const derivedMeasurementId = config.google.ga4.measurementId ?? resolvedStream?.webStreamData?.measurementId;
   const compiled = compileEvents(config, parsed.file, { measurementId: derivedMeasurementId });
 
-  const workspaceId = await resolveWorkspaceId(
-    auth,
-    config.google.gtm.accountId,
-    config.google.gtm.containerId,
-    config.google.gtm.workspace,
-  );
   const gtm = new GtmClient(auth, { accountId: config.google.gtm.accountId, containerId: config.google.gtm.containerId, workspaceId });
   const remote: Resource[] = [];
   const gtmIds: Record<string, string> = {};
@@ -153,40 +150,11 @@ export async function computePlan(opts: GlobalOptions, scopes: string[], accessS
 
   const moves = config.moved;
   const movedFrom: MovedFrom = new Map();
-  const [managedFolders, managedTriggers, managedTemplates] = (
-    await Promise.all([gtm.listManaged('folder'), gtm.listManaged('trigger'), gtm.listManagedTemplates(state)])
-  ).map((listed) => relabelMoved(listed, moves, movedFrom));
-  const folderGtmIdToLogicalId: Record<string, string> = {};
-  for (const resource of managedFolders) {
-    const gtmId = (resource.desiredState as GtmObject).folderId;
-    if (typeof gtmId === 'string') folderGtmIdToLogicalId[gtmId] = resource.id;
-  }
-  const triggerGtmIdToLogicalId: Record<string, string> = {};
-  for (const resource of managedTriggers) {
-    const gtmId = (resource.desiredState as GtmObject).triggerId;
-    if (typeof gtmId === 'string') triggerGtmIdToLogicalId[gtmId] = resource.id;
-  }
 
-  // Read before tags: a tag's `cvt_<galleryTemplateId>` type maps back to the template's key.
-  const templates: PlanResult['templates'] = {};
-  const galleryTemplateIdToKey: Record<string, string> = {};
-  for (const resource of managedTemplates) {
-    const template = resource.desiredState as GtmTemplate;
-    const galleryTemplateId = template.galleryReference?.galleryTemplateId;
-    templates[resource.id] = { templateId: template.templateId ?? '', path: template.path ?? '', galleryTemplateId };
-    if (galleryTemplateId) galleryTemplateIdToKey[galleryTemplateId] = resource.id;
-    remote.push({ ...resource, desiredState: fromGtmTemplate(template) });
-  }
-
-  // Folders and triggers had to be read first — reverse mapping needs them — but nothing
-  // below depends on anything else here, so the remaining listings go out together.
-  const [gtmManaged, ga4Managed, enabledBuiltInVariables, ga4Settings, liveAccess] = await Promise.all([
-    Promise.all(
-      GTM_KINDS.map(async (kind) => ({
-        kind,
-        resources: kind === 'folder' ? managedFolders : kind === 'trigger' ? managedTriggers : await gtm.listManaged(kind),
-      })),
-    ),
+  // No listing depends on another, so they all go out together.
+  const [listedTemplates, gtmListed, ga4Managed, enabledBuiltInVariables, ga4Settings, liveAccess] = await Promise.all([
+    gtm.listManagedTemplates(state),
+    Promise.all(GTM_KINDS.map(async (kind) => ({ kind, resources: await gtm.listManaged(kind) }))),
     Promise.all(
       GA4_KINDS.map(async (kind) => ({
         kind,
@@ -203,12 +171,38 @@ export async function computePlan(opts: GlobalOptions, scopes: string[], accessS
       : undefined,
   ]);
 
+  const gtmManaged = gtmListed.map(({ kind, resources }) => ({ kind, resources: relabelMoved(resources, moves, movedFrom) }));
+  const managedOf = (kind: GtmKind): Resource[] => gtmManaged.find((listed) => listed.kind === kind)?.resources ?? [];
+
+  // Folders, triggers and templates are indexed before the reverse mapping below, which needs their ids.
+  const folderGtmIdToLogicalId: Record<string, string> = {};
+  for (const resource of managedOf('folder')) {
+    const gtmId = (resource.desiredState as GtmObject).folderId;
+    if (typeof gtmId === 'string') folderGtmIdToLogicalId[gtmId] = resource.id;
+  }
+  const triggerGtmIdToLogicalId: Record<string, string> = {};
+  for (const resource of managedOf('trigger')) {
+    const gtmId = (resource.desiredState as GtmObject).triggerId;
+    if (typeof gtmId === 'string') triggerGtmIdToLogicalId[gtmId] = resource.id;
+  }
+
+  // A tag's `cvt_<galleryTemplateId>` type maps back to the template's key.
+  const templates: PlanResult['templates'] = {};
+  const galleryTemplateIdToKey: Record<string, string> = {};
+  for (const resource of relabelMoved(listedTemplates, moves, movedFrom)) {
+    const template = resource.desiredState as GtmTemplate;
+    const galleryTemplateId = template.galleryReference?.galleryTemplateId;
+    templates[resource.id] = { templateId: template.templateId ?? '', path: template.path ?? '', galleryTemplateId };
+    if (galleryTemplateId) galleryTemplateIdToKey[galleryTemplateId] = resource.id;
+    remote.push({ ...resource, desiredState: fromGtmTemplate(template) });
+  }
+
   const builtInVariablesToEnable = config.gtm.builtInVariables
     .map((name) => BUILT_IN_VARIABLES[name])
     .filter((type) => !enabledBuiltInVariables.includes(type));
 
   for (const { kind, resources: managed } of gtmManaged) {
-    for (const resource of relabelMoved(managed, moves, movedFrom)) {
+    for (const resource of managed) {
       const object = resource.desiredState as GtmObject;
       const gtmId = object[gtmIdField(kind)];
       if (typeof gtmId === 'string') gtmIds[`${kind}:${resource.id}`] = gtmId;

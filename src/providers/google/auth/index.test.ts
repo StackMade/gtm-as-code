@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { GoogleAuth } from 'google-auth-library';
 import { describeAuthFailure, principalOf } from './index.js';
@@ -60,4 +61,18 @@ test('principalOf reads the target of gcloud --impersonate-service-account crede
     } as never,
   });
   assert.equal(await principalOf(auth), 'deployer@project.iam.gserviceaccount.com');
+});
+
+// A child process, because this file imports the SDK itself.
+test('the CLI starts without loading google-auth-library', () => {
+  const script = `
+    process.execArgv = []; // commander reads argv differently under --eval
+    process.argv = ['node', 'gtm-code', 'validate', '-c', '/nonexistent.yaml'];
+    console.error = () => {};
+    await import(${JSON.stringify(new URL('../../../cli/index.js', import.meta.url).href)});
+    const { createRequire } = await import('node:module');
+    process.exitCode = 0;
+    console.log(Object.keys(createRequire(import.meta.url).cache).filter((file) => file.includes('google-auth-library')).length);
+  `;
+  assert.equal(execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' }).trim(), '0');
 });

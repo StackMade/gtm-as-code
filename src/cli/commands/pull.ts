@@ -335,9 +335,12 @@ async function pullAllResources(
   gtm: GtmClient,
   ga4: Ga4Client,
 ): Promise<{ gtmResources: PulledGtm; ga4Resources: PulledGa4; counts: FoundCounts }> {
-  const [folders, variables, triggers, tags, allEnvironments] = await Promise.all(
-    GTM_KINDS.map((kind) => gtm.list(kind)),
-  );
+  const [gtmLists, ga4Lists, dataStreams] = await Promise.all([
+    Promise.all(GTM_KINDS.map((kind) => gtm.list(kind))),
+    Promise.all(GA4_KINDS.map((kind) => ga4.listResources(kind))),
+    ga4.listDataStreams(),
+  ]);
+  const [folders, variables, triggers, tags, allEnvironments] = gtmLists;
   const environments = (allEnvironments as GtmObject[]).filter(isUserEnvironment);
 
   const folderGtmIdToLogicalId: Record<string, string> = {};
@@ -369,15 +372,12 @@ async function pullAllResources(
     environment: environmentMap.resources,
   };
 
-  const [dimensions, metrics, keyEvents, audiences, calculatedMetrics, channelGroups] = await Promise.all(
-    GA4_KINDS.map((kind) => ga4.listResources(kind)),
-  );
+  const [dimensions, metrics, keyEvents, audiences, calculatedMetrics, channelGroups] = ga4Lists;
 
   // Event create/edit rules and measurement protocol secrets are stream-scoped; pull has no
   // config-declared stream to work from, so it only pulls them when the property has exactly one
   // web data stream to resolve to. Multiple streams would need picking one, which isn't a decision
   // pull can make silently.
-  const dataStreams = await ga4.listDataStreams();
   const webStreams = dataStreams.filter((s) => s.type === 'WEB_DATA_STREAM');
   const [eventCreateRules, eventEditRules, measurementProtocolSecrets] =
     webStreams.length === 1
