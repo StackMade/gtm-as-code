@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { buildPlanJson, buildPlanMarkdown, planJsonWithBuiltIns, planMarkdownWithBuiltIns, checkAudienceImmutableFields, checkUndeletableKeyEvents, type PlanResult } from './plan.js';
+import { GoogleAuth } from 'google-auth-library';
+import { computePlan, buildPlanJson, buildPlanMarkdown, planJsonWithBuiltIns, planMarkdownWithBuiltIns, checkAudienceImmutableFields, checkUndeletableKeyEvents, type PlanResult } from './plan.js';
 import type { Change } from '../../core/resource.js';
 import type { Ga4SettingsDiff } from '../../providers/google/ga4/settings.js';
 
@@ -161,4 +165,46 @@ test('settings-only and built-in-only plans agree across JSON, Markdown and chan
     assert.doesNotMatch(planMarkdownWithBuiltIns(result), /no changes/i);
   }
   assert.equal(planJsonWithBuiltIns(resultWith([], { streamName: 'properties/1/dataStreams/2' })).hasChanges, false);
+});
+
+test('computePlan reads Google in two round trips: stream and workspace, then every listing and setting', async (t) => {
+  const stream = { name: 'properties/5/dataStreams/9', type: 'WEB_DATA_STREAM', webStreamData: { defaultUri: 'https://example.com' } };
+  const waves: string[][] = [];
+  // Requests sent before any answer arrives share a wave.
+  let open: string[] | undefined;
+  const request = async ({ url }: { url: string }) => {
+    if (!open) {
+      waves.push((open = []));
+      setTimeout(() => (open = undefined), 20);
+    }
+    open.push(url.slice(url.lastIndexOf('/') + 1));
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    if (url.endsWith('/workspaces')) return { data: { workspace: [{ workspaceId: '7' }] } };
+    if (url.endsWith('/dataStreams')) return { data: { dataStreams: [stream] } };
+    return { data: {} };
+  };
+  t.mock.method(GoogleAuth.prototype, 'getClient', async () => ({ request }));
+
+  const file = join(mkdtempSync(join(tmpdir(), 'gtm-plan-')), 'analytics.yaml');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 1,
+      project: { name: 'test' },
+      google: { gtm: { accountId: '1', containerId: '2' }, ga4: { propertyId: '5' } },
+      ga4: {
+        streamWebsiteUrl: 'https://example.com',
+        dataRetention: 'FOURTEEN_MONTHS',
+        googleSignals: 'GOOGLE_SIGNALS_ENABLED',
+        enhancedMeasurement: { scrollsEnabled: true },
+      },
+    }),
+  );
+
+  await computePlan({ config: file, verbose: false, quiet: false, format: 'text' }, []);
+
+  assert.equal(waves.length, 2, JSON.stringify(waves));
+  assert.deepEqual(waves[0].sort(), ['dataStreams', 'workspaces']);
+  // 7 GTM listings, 9 GA4 listings, 3 settings.
+  assert.equal(waves[1].length, 19);
 });

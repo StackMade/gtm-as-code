@@ -35,22 +35,24 @@ export async function diffGa4Settings(
 ): Promise<Ga4SettingsDiff> {
   const result: Ga4SettingsDiff = {};
 
-  if (config.dataRetention) {
-    const current = await ga4.getDataRetentionSettings();
-    if (current.eventDataRetention !== config.dataRetention) {
-      result.dataRetention = { patch: { eventDataRetention: config.dataRetention }, updateMask: ['eventDataRetention'] };
-    }
+  const stream = config.streamWebsiteUrl ? (resolvedStream ?? (await resolveGa4Stream(ga4, config.streamWebsiteUrl))) : undefined;
+  const [dataRetention, googleSignals, attributionSettings, enhancedMeasurement] = await Promise.all([
+    config.dataRetention ? ga4.getDataRetentionSettings() : undefined,
+    config.googleSignals ? ga4.getGoogleSignalsSettings() : undefined,
+    config.attributionSettings ? ga4.getAttributionSettings() : undefined,
+    config.enhancedMeasurement && stream ? ga4.getEnhancedMeasurementSettings(stream.name) : undefined,
+  ]);
+
+  if (config.dataRetention && dataRetention?.eventDataRetention !== config.dataRetention) {
+    result.dataRetention = { patch: { eventDataRetention: config.dataRetention }, updateMask: ['eventDataRetention'] };
   }
 
-  if (config.googleSignals) {
-    const current = await ga4.getGoogleSignalsSettings();
-    if (current.state !== config.googleSignals) {
-      result.googleSignals = { patch: { state: config.googleSignals }, updateMask: ['state'] };
-    }
+  if (config.googleSignals && googleSignals?.state !== config.googleSignals) {
+    result.googleSignals = { patch: { state: config.googleSignals }, updateMask: ['state'] };
   }
 
   if (config.attributionSettings) {
-    const current = (await ga4.getAttributionSettings()) as unknown as Record<string, string>;
+    const current = (attributionSettings ?? {}) as Record<string, string>;
     const patch: Record<string, string> = {};
     const updateMask: string[] = [];
     for (const [key, value] of Object.entries(config.attributionSettings)) {
@@ -62,12 +64,11 @@ export async function diffGa4Settings(
     if (updateMask.length > 0) result.attributionSettings = { patch, updateMask };
   }
 
-  if (config.streamWebsiteUrl) {
-    const stream = resolvedStream ?? (await resolveGa4Stream(ga4, config.streamWebsiteUrl));
+  if (stream) {
     result.streamName = stream.name;
 
     if (config.enhancedMeasurement) {
-      const current = (await ga4.getEnhancedMeasurementSettings(stream.name)) as Record<string, unknown>;
+      const current = (enhancedMeasurement ?? {}) as Record<string, unknown>;
       const patch: Record<string, boolean> = {};
       const updateMask: string[] = [];
       for (const [key, value] of Object.entries(config.enhancedMeasurement)) {
